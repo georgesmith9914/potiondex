@@ -89,6 +89,11 @@ const socialDescription = recipe.tagline;
           <button id="remind-recipe" class="rounded-2xl border border-[#6F8167] px-5 py-3 font-black text-[#50634A]">Remind Me Daily</button>
           <a href={`/remix?from=${recipe.id}`} class="rounded-2xl bg-[#F0E3CB] px-5 py-3 font-black text-[#77482F]">Remix</a>
         </div>
+        {recipe.tip_url ? (
+          <a href={recipe.tip_url} target="_blank" rel="noreferrer" class="mt-6 inline-flex rounded-2xl border border-[#C96D45] px-5 py-3 font-black text-[#9B4C31]">💛 Tip this creator</a>
+        ) : (
+          <a href="https://github.com/sponsors/georgesmith9914" target="_blank" rel="noreferrer" class="mt-6 inline-flex rounded-2xl border border-[#C96D45] px-5 py-3 font-black text-[#9B4C31]">💛 Support PotionDex</a>
+        )}
       </article>
     </main>
 

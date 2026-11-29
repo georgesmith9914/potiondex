@@ -43,3 +43,11 @@ PotionDex never collects, stores, or proxies MCP OAuth credentials or user conve
 ## License
 
 MIT. See `LICENSE`.
+
+## Support
+
+PotionDex is free and open source. You can help keep the project, verified Pantry, and community reviews growing:
+
+- [GitHub Sponsors](https://github.com/sponsors/georgesmith9914)
+
+Community Potions can include an optional `tip_url` for their creator. Platforms such as Ko-fi or a personal funding page can be used once their public URL is provided.
