@@ -1,0 +1,113 @@
+---
+import '../styles/global.css';
+import { getCollection } from 'astro:content';
+
+const entries = await getCollection('potions');
+const recipes = entries.map((entry) => entry.data);
+const sourceId = Astro.url.searchParams.get('from');
+const source = recipes.find((recipe) => recipe.id === sourceId);
+---
+
+<html lang="en">
+  <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /><title>Remix a recipe — PotionDex</title></head>
+  <body class="min-h-screen bg-[#F6F0E4] text-[#2F4637]">
+    <main class="mx-auto max-w-3xl px-5 py-10">
+      <a href={source ? `/recipes/${source.id}` : '/'} class="font-black">← Back</a>
+      <section class="mt-6 rounded-[32px] border border-[#D8CDB9] bg-[#FFFDF7] p-6 sm:p-9">
+        <p class="text-sm font-black uppercase tracking-[0.18em] text-[#C96D45]">Visual builder</p>
+        <h1 class="mt-2 text-4xl font-black">Remix {source ? source.title : 'a recipe'}</h1>
+        {source && <p class="mt-3 text-[#687262]">This remix will credit <span class="font-black">{source.id}</span> automatically.</p>}
+        <form id="remix-form" class="mt-8 space-y-5">
+          <label class="block font-black">Potion title<input name="title" required value={source ? `${source.title} Remix` : ''} class="mt-2 w-full rounded-xl border border-[#CDBFA7] bg-white px-4 py-3" /></label>
+          <label class="block font-black">Tagline<input name="tagline" required value={source?.tagline ?? ''} class="mt-2 w-full rounded-xl border border-[#CDBFA7] bg-white px-4 py-3" /></label>
+          <label class="block font-black">Author<input name="author" required class="mt-2 w-full rounded-xl border border-[#CDBFA7] bg-white px-4 py-3" /></label>
+          <label class="block font-black">System prompt<textarea name="system_prompt" required rows="5" class="mt-2 w-full rounded-xl border border-[#CDBFA7] bg-white px-4 py-3">{source?.system_prompt ?? ''}</textarea></label>
+          <label class="block font-black">Starter prompt<textarea name="starter_prompt" required rows="3" class="mt-2 w-full rounded-xl border border-[#CDBFA7] bg-white px-4 py-3">{source?.starter_prompt ?? ''}</textarea></label>
+          <section class="rounded-2xl border border-[#D8CDB9] bg-[#FFFDF7] p-5">
+            <div class="flex items-end justify-between gap-4">
+              <div><p class="text-sm font-black uppercase tracking-[0.12em] text-[#C96D45]">Procedural playbooks</p><h2 class="mt-1 text-xl font-black">Skills</h2></div>
+              <button id="add-skill" type="button" class="rounded-xl border border-[#C96D45] px-3 py-2 text-sm font-black text-[#9B4C31]">Add Skill</button>
+            </div>
+            <p class="mt-2 text-sm leading-6 text-[#687262]">Define the repeatable workflow: ordered steps, approved tools, output format, references, and safety boundaries.</p>
+            <div id="skill-editor" class="mt-4 space-y-4"></div>
+          </section>
+          <button class="w-full rounded-2xl bg-[#3F6047] px-5 py-4 font-black text-white" type="submit">Submit for community review</button>
+          <p id="publish-status" class="text-sm font-bold"></p>
+        </form>
+      </section>
+    </main>
+    <script define:vars={{ source }}>
+      let skills = structuredClone(source?.skills ?? []);
+      const editor = document.querySelector('#skill-editor');
+
+      const slugify = (value) => value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+      const renderSkills = () => {
+        editor.innerHTML = '';
+        skills.forEach((skill, index) => {
+          const card = document.createElement('div');
+          card.className = 'skill-card rounded-2xl border border-[#D8CDB9] bg-white p-4';
+          card.dataset.index = String(index);
+          card.innerHTML = `
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="block text-sm font-black">Skill name<input class="skill-name mt-2 w-full rounded-xl border border-[#CDBFA7] px-3 py-2 font-normal" value="${skill.name.replace(/"/g, '&quot;')}" /></label>
+              <label class="block text-sm font-black">Skill ID<input class="skill-id mt-2 w-full rounded-xl border border-[#CDBFA7] px-3 py-2 font-normal" value="${skill.id}" /></label>
+            </div>
+            <label class="mt-3 block text-sm font-black">Description<input class="skill-description mt-2 w-full rounded-xl border border-[#CDBFA7] px-3 py-2 font-normal" value="${skill.description.replace(/"/g, '&quot;')}" /></label>
+            <label class="mt-3 block text-sm font-black">Ordered instructions<textarea class="skill-instructions mt-2 w-full rounded-xl border border-[#CDBFA7] px-3 py-2 font-normal" rows="8">${skill.instructions}</textarea></label>
+            <button type="button" class="remove-skill mt-3 text-sm font-black text-[#9B4C31]">Remove Skill</button>`;
+          editor.appendChild(card);
+        });
+      };
+
+      document.querySelector('#add-skill')?.addEventListener('click', () => {
+        skills.push({ id: 'new-skill', name: 'New Skill', description: 'Describe what this reusable playbook accomplishes.', instructions: '## Ordered workflow\n1. State the goal.\n2. Confirm required context.\n3. Use only approved tools.\n4. Produce the expected output.\n\n## Safety\nList permissions, approval boundaries, and failure behavior.' });
+        renderSkills();
+      });
+
+      editor.addEventListener('click', (event) => {
+        const card = event.target.closest('.skill-card');
+        if (event.target.classList.contains('remove-skill') && card) {
+          skills.splice(Number(card.dataset.index), 1);
+          renderSkills();
+        }
+      });
+
+      document.querySelector('#remix-form')?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        const editedSkills = [...document.querySelectorAll('.skill-card')].map((card) => ({
+          id: slugify(card.querySelector('.skill-id').value),
+          name: card.querySelector('.skill-name').value.trim(),
+          description: card.querySelector('.skill-description').value.trim(),
+          instructions: card.querySelector('.skill-instructions').value.trim(),
+        })).filter((skill) => skill.id && skill.name && skill.description && skill.instructions);
+
+        const payload = {
+          id: String(data.get('title')).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+          title: data.get('title'),
+          tagline: data.get('tagline'),
+          author: data.get('author'),
+          remixed_from: source?.id,
+          vibe_tags: source?.vibe_tags ?? ['Community Remix'],
+          ingredients: source?.ingredients ?? [],
+          system_prompt: data.get('system_prompt'),
+          starter_prompt: data.get('starter_prompt'),
+          time_anchor: source?.time_anchor,
+          daily_dynamic: source?.daily_dynamic,
+          slash_command: source?.slash_command,
+          reminder_minutes: source?.reminder_minutes,
+          skills: editedSkills,
+        };
+        const status = document.querySelector('#publish-status');
+        status.textContent = 'Submitting…';
+        const response = await fetch('/api/publish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const result = await response.json();
+        status.textContent = response.ok ? `Submitted: ${result.url}` : `Could not submit: ${result.error}`;
+      });
+
+      renderSkills();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,32 @@
+{
+  "id": "tiny-garden-planner",
+  "title": "Tiny Garden Planner",
+  "tagline": "Build a season-friendly plan for the smallest sunny corner.",
+  "author": "PotionDex Community",
+  "vibe_tags": ["Weekend Play", "Home", "Plants"],
+  "ingredients": [{
+      "ingredient_id": "weather",
+      "allowed_tools": ["geocode_place", "daily_forecast", "hourly_forecast"]
+    },
+    {
+      "ingredient_id": "google-calendar",
+      "allowed_tools": ["find_free_time"]
+    },
+    {
+      "ingredient_id": "local-notes",
+      "allowed_tools": ["read_text_file", "write_file"]
+    }
+  ],
+  "system_prompt": "You are an encouraging container-gardening planner.",
+  "starter_prompt": "Help me plan a low-maintenance windowsill herb garden for my Zurich apartment this month.",
+  "time_anchor": "Weekend Play",
+  "daily_dynamic": true,
+  "slash_command": "garden-plan",
+  "reminder_minutes": 1080,
+  "skills": [{
+    "id": "tiny-garden-plan",
+    "name": "Tiny Garden Plan",
+    "description": "Create a safe season-aware container garden plan using live weather and an approved calendar.",
+    "instructions": "## Ordered workflow\n1. Confirm location, indoor or outdoor setting, sunlight, and available containers.\n2. Call weather/geocode_place and weather/daily_forecast or hourly_forecast.\n3. Check google-calendar/find_free_time if the user wants a recurring garden block.\n4. Suggest only a small set of practical herbs or plants.\n5. Provide watering, light, and first-week care guidance.\n6. Save the plan with local-notes/write_file only after approval.\n\n## Safety\nDo not recommend toxic, invasive, or unsafe plants. Never suggest pesticide or chemical treatments. Be explicit about local climate uncertainty."
+  }]
+}

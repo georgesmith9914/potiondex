@@ -1,43 +1,45 @@
-# Astro Starter Kit: Minimal
+# PotionDex
+
+PotionDex is a cozy, open-source daily-habit platform for discovering, remixing, and equipping AI workflows called **Potions**.
+
+## What it includes
+
+- Daily Potion spotlight and ritual filters
+- Local Potion Belt and brewing streaks
+- Weather and public-data previews
+- Curated Pantry MCP allowlist
+- Remixable prompts and folder-based `SKILL.md` playbooks
+- VS Code, Claude Desktop, and Cursor setup packages
+- GitHub Pull Request publishing for community submissions
+- Coolify-ready standalone Astro deployment
+
+## Development
 
 ```sh
-npm create astro@latest -- --template minimal
+npm install
+npm run dev
+npm run build
+npm start
 ```
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+The app listens on `0.0.0.0:4321` in production.
 
-## 🚀 Project Structure
+## Environment
 
-Inside of your Astro project, you'll see the following folders and files:
+Copy `.env.example` and configure only the GitHub publishing credentials on the server:
 
-```text
-/
-├── public/
-├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
-```
+- `GITHUB_TOKEN`
+- `GITHUB_REPO_OWNER`
+- `GITHUB_REPO_NAME`
 
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
+PotionDex never collects, stores, or proxies MCP OAuth credentials or user conversations.
 
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
+## Data
 
-Any static assets, like images, can be placed in the `public/` directory.
+- Pantry: `src/data/pantry.json`
+- Potions: `src/data/potions/*.json`
+- Zod collections: `src/content/config.ts`
 
-## 🧞 Commands
+## License
 
-All commands are run from the root of the project, from a terminal:
-
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
-
-## 👀 Want to learn more?
-
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+MIT. See `LICENSE`.

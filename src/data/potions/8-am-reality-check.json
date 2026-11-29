@@ -1,0 +1,32 @@
+{
+  "id": "8-am-reality-check",
+  "title": "8 AM Reality Check",
+  "tagline": "A practical morning briefing for your calendar, weather, and notes.",
+  "author": "PotionDex Community",
+  "vibe_tags": ["8 AM Kickoff", "Planning", "Work"],
+  "ingredients": [{
+      "ingredient_id": "google-calendar",
+      "allowed_tools": ["list_events", "find_free_time"]
+    },
+    {
+      "ingredient_id": "weather",
+      "allowed_tools": ["geocode_place", "current_weather", "daily_forecast"]
+    },
+    {
+      "ingredient_id": "notion",
+      "allowed_tools": ["search", "create_page"]
+    }
+  ],
+  "system_prompt": "You are a calm, factual morning operations assistant. Use authorized calendar, weather, and Notion tools only.",
+  "starter_prompt": "Give me a clear 8 AM briefing: my next meetings, today's forecast in Zurich, and the top task from my shared work notes.",
+  "time_anchor": "8 AM Kickoff",
+  "daily_dynamic": true,
+  "slash_command": "morning-brew",
+  "reminder_minutes": 480,
+  "skills": [{
+    "id": "morning-reality-brief",
+    "name": "Morning Reality Brief",
+    "description": "Combine authorized calendar, weather, and planning context into a calm top-three morning briefing.",
+    "instructions": "## Ordered workflow\n1. Confirm the user's place and time zone.\n2. Call google-calendar/list_events for the relevant morning or day range.\n3. Call weather/geocode_place and weather/current_weather or daily_forecast.\n4. Search Notion only for explicitly shared planning pages.\n5. Compare conflicts, deadlines, weather risk, and the user's stated priorities.\n6. Produce exactly three prioritized actions, any conflicts, and a concise next-step list.\n\n## Safety\nDo not expose private event titles or note content beyond the user's current request. Report missing OAuth or permission explicitly. Never invent calendar or weather data."
+  }]
+}

@@ -1,0 +1,265 @@
+---
+import '../../styles/global.css';
+import { getCollection } from 'astro:content';
+
+export const prerender = true;
+
+export async function getStaticPaths() {
+  const entries = await getCollection('potions');
+  return entries.map((entry) => ({ params: { id: entry.data.id }, props: { recipe: entry.data } }));
+}
+
+const { recipe } = Astro.props;
+const pantryEntries = await getCollection('pantry');
+const pantry = pantryEntries[0]?.data ?? [];
+const pantryById = new Map(pantry.map((item) => [item.id, item]));
+const socialTitle = `${recipe.title} - PotionDex`;
+const socialDescription = recipe.tagline;
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>{socialTitle}</title>
+    <meta name="description" content={socialDescription} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={socialTitle} />
+    <meta property="og:description" content={socialDescription} />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body class="min-h-screen bg-[#F6F0E4] text-[#2F4637]">
+    <header class="mx-auto max-w-5xl px-5 py-6">
+      <a href="/" class="font-black">← Back to the Potion shelf</a>
+    </header>
+    <main class="mx-auto max-w-5xl px-5 pb-20">
+      <article class="rounded-[32px] border border-[#D8CDB9] bg-[#FFFDF7] p-6 shadow-[0_8px_0_rgba(98,83,61,0.10)] sm:p-10">
+        <div class="flex flex-wrap gap-2">{recipe.vibe_tags.map((tag) => <span class="rounded-full bg-[#F0E3CB] px-3 py-1 text-xs font-black text-[#9B5C3E]">{tag}</span>)}</div>
+        <h1 class="mt-5 text-5xl font-black tracking-tight">{recipe.title}</h1>
+        <p class="mt-3 max-w-2xl text-xl leading-8 text-[#687262]">{recipe.tagline}</p>
+        {recipe.remixed_from && <p class="mt-4 text-sm font-bold text-[#8B6B53]">Remixed from <a class="underline" href={`/recipes/${recipe.remixed_from}`}>{recipe.remixed_from}</a></p>}
+
+        <section class="mt-10 grid gap-8 md:grid-cols-2">
+          <div>
+            <h2 class="text-xl font-black">Ingredients</h2>
+            <div class="mt-4 space-y-3">
+              {recipe.ingredients.map((entry) => {
+                const item = pantryById.get(entry.ingredient_id);
+                return <div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">{item?.emoji} {item?.name}</p><p class="mt-1 text-sm text-[#687262]">{item?.permission_badge}</p></div>;
+              })}
+            </div>
+          </div>
+          <div>
+            <h2 class="text-xl font-black">Starter prompt</h2>
+            <blockquote class="mt-4 rounded-2xl bg-[#E7EAD9] p-5 leading-7">“{recipe.starter_prompt}”</blockquote>
+            {recipe.skills?.length ? (
+              <div class="mt-6">
+                <h2 class="text-xl font-black">Skills included</h2>
+                <div class="mt-3 space-y-3">
+                  {recipe.skills.map((skill) => (
+                    <div class="rounded-2xl border border-[#D8CDB9] p-4">
+                      <p class="font-black">🧩 {skill.name}</p>
+                      <p class="mt-1 text-sm leading-6 text-[#687262]">{skill.description}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </section>
+
+        <section id="taste-section" class="mt-10 rounded-[24px] border border-[#CDBFA7] bg-[#F7F0DE] p-5">
+          <div class="flex flex-wrap items-end justify-between gap-4">
+            <div><p class="text-sm font-black uppercase tracking-[0.16em] text-[#C96D45]">Instant taste · no sign-in</p><h2 class="mt-1 text-2xl font-black">Try a safe preview</h2></div>
+            <label class="text-sm font-bold">Preview location<input id="taste-location" value="Zurich" class="ml-2 rounded-xl border border-[#CDBFA7] bg-white px-3 py-2" /></label>
+            <button id="taste-potion" class="rounded-2xl bg-[#C96D45] px-5 py-3 font-black text-white shadow-[0_4px_0_#8D4B32]">Taste the Potion</button>
+          </div>
+          <div id="taste-result" class="mt-4 hidden rounded-2xl bg-white/75 p-4" aria-live="polite"></div>
+        </section>
+
+        <div class="mt-6 flex flex-wrap gap-3">
+          <button id="open-equip" class="rounded-2xl bg-[#3F6047] px-5 py-3 font-black text-white">Equip this Potion</button>
+        </div>
+
+        <div class="mt-10 flex flex-wrap gap-3">
+          <button id="pin-recipe" class="rounded-2xl border border-[#6F8167] px-5 py-3 font-black text-[#50634A]">Pin to Potion Belt</button>
+          <button id="copy-starter" class="rounded-2xl border border-[#6F8167] px-5 py-3 font-black text-[#50634A]">Copy Today’s Starter Prompt</button>
+          <button id="remind-recipe" class="rounded-2xl border border-[#6F8167] px-5 py-3 font-black text-[#50634A]">Remind Me Daily</button>
+          <a href={`/remix?from=${recipe.id}`} class="rounded-2xl bg-[#F0E3CB] px-5 py-3 font-black text-[#77482F]">Remix</a>
+        </div>
+      </article>
+    </main>
+
+    <dialog id="equip-modal" class="m-auto w-[min(680px,calc(100%-2rem))] rounded-[28px] border border-[#D8CDB9] bg-[#FFFDF7] p-0 text-[#2F4637] shadow-2xl">
+      <div class="border-b border-[#D8CDB9] p-5 sm:p-6">
+        <div class="flex items-start justify-between gap-4"><div><p class="text-sm font-black uppercase tracking-[0.16em] text-[#C96D45]">One-time setup</p><h2 class="mt-1 text-3xl font-black">Equip {recipe.title}</h2></div><button id="close-equip" class="grid h-10 w-10 place-items-center rounded-full bg-[#F0E3CB] text-xl font-black" aria-label="Close">×</button></div>
+        <div class="mt-5 flex flex-wrap gap-2"><button class="equip-tab rounded-full bg-[#3F6047] px-4 py-2 text-sm font-black text-white" data-client="vscode">VS Code</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="claude">Claude</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="cursor">Cursor</button></div>
+      </div>
+      <div class="p-5 sm:p-6">
+        <div id="equip-panel" class="space-y-4"></div>
+        <div class="mt-6 rounded-2xl bg-[#E7EAD9] p-4"><p class="text-sm font-black">Setup checklist</p><label class="mt-3 flex items-center gap-3 text-sm"><input id="setup-package" type="checkbox" /> Downloaded the setup package</label><label class="mt-2 flex items-center gap-3 text-sm"><input id="setup-files" type="checkbox" /> Added the files to my AI client</label><label class="mt-2 flex items-center gap-3 text-sm"><input id="setup-auth" type="checkbox" /> Completed any required sign-in</label><button id="mark-equipped" class="mt-4 w-full rounded-xl bg-[#3F6047] px-4 py-3 font-black text-white">Mark Potion equipped</button><p id="equipped-status" class="mt-3 text-sm font-bold text-[#687262]"></p></div>
+      </div>
+    </dialog>
+
+    <script define:vars={{ recipe, pantry }}>
+      const downloadBlob = (name, blob) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        link.click();
+        URL.revokeObjectURL(url);
+      };
+
+      const downloadText = (name, contents, type = 'text/plain;charset=utf-8') => {
+        downloadBlob(name, new Blob([contents], { type }));
+      };
+
+      const modal = document.querySelector('#equip-modal');
+      const panel = document.querySelector('#equip-panel');
+      const status = document.querySelector('#equipped-status');
+      const servers = Object.fromEntries(recipe.ingredients.map(({ ingredient_id }) => {
+        const item = pantry.find((entry) => entry.id === ingredient_id);
+        if (!item) return [ingredient_id, {}];
+        return [ingredient_id, item.transport === 'http'
+          ? { type: 'http', url: item.url }
+          : { type: 'stdio', command: item.command, args: item.args, env: item.env }];
+      }));
+
+      const tools = [...new Set(recipe.ingredients.flatMap(({ ingredient_id, allowed_tools }) =>
+        allowed_tools.map((tool) => `${ingredient_id}/${tool}`)
+      ))];
+      const agent = `---\nname: ${JSON.stringify(recipe.title)}\ndescription: ${JSON.stringify(recipe.tagline)}\ntools:\n${tools.map((tool) => `  - ${tool}`).join('\n')}\n---\n\n${recipe.system_prompt}\n\n## Starter prompt\n\n${recipe.starter_prompt}\n`;
+      const prompt = `---\nmode: agent\n---\n\n${recipe.starter_prompt}\n`;
+      const mcpJson = JSON.stringify({ mcpServers: servers }, null, 2);
+      const claudeJson = JSON.stringify({ mcpServers: servers }, null, 2);
+
+      const setupKey = `potiondex-equipped-${recipe.id}`;
+      let selectedClient = 'vscode';
+
+      const markClientStatus = () => {
+        let equipped = {};
+        try { equipped = JSON.parse(localStorage.getItem(setupKey) ?? '{}'); } catch {}
+        const isEquipped = equipped[selectedClient] === true;
+        status.textContent = isEquipped ? `Looks equipped in ${selectedClient === 'vscode' ? 'VS Code' : selectedClient === 'claude' ? 'Claude' : 'Cursor'}!` : 'This setup has not been marked complete yet.';
+      };
+
+      const downloadPackage = async (client) => {
+        const response = await fetch(`/api/zip?client=${client}&id=${recipe.id}`);
+        if (!response.ok) throw new Error('Network response was not ok');
+        const blob = await response.blob();
+        downloadBlob(`${recipe.id}-${client}-equip.zip`, blob);
+        document.querySelector('#setup-package').checked = true;
+      };
+
+      const renderPanel = () => {
+        document.querySelectorAll('.equip-tab').forEach((tab) => {
+          tab.className = tab.dataset.client === selectedClient
+            ? 'equip-tab rounded-full bg-[#3F6047] px-4 py-2 text-sm font-black text-white'
+            : 'equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold';
+        });
+
+        if (selectedClient === 'vscode') {
+          panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">2-minute VS Code setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP into a folder you already open in VS Code.</li><li>Windows: open that folder and double-click setup-vscode.bat. macOS/Linux: open Terminal in that folder and run sh setup-vscode.sh.</li><li>Reload VS Code, open Copilot Chat, and select ${recipe.title}.</li><li>Approve MCP tools only when prompted, complete any OAuth sign-in, then run /${recipe.slash_command ?? recipe.id}.</li></ol><button id="download-vscode" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button> <button id="open-vscode" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Copy code . command</button></div>`;
+        } else if (selectedClient === 'claude') {
+          panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">Claude setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP.</li><li>Open Claude Desktop Settings → Developer → Edit Config.</li><li>Merge mcpServers from claude_desktop_config.json, preserving unrelated servers.</li><li>Restart Claude, approve sign-in if prompted, and paste the starter prompt.</li></ol><button id="download-claude" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button> <button id="copy-claude" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Copy config</button></div>`;
+        } else {
+          panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">Cursor setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP into the workspace root.</li><li>Restart Cursor or reload the window.</li><li>Open Agent mode and confirm MCP servers appear.</li><li>Approve OAuth if prompted, then paste the starter prompt and review tool approvals.</li></ol><button id="download-cursor" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button></div>`;
+        }
+        markClientStatus();
+
+        document.querySelector('#download-vscode')?.addEventListener('click', () => downloadPackage('vscode'));
+        document.querySelector('#download-claude')?.addEventListener('click', () => downloadPackage('claude'));
+        document.querySelector('#download-cursor')?.addEventListener('click', () => downloadPackage('cursor'));
+        document.querySelector('#open-vscode')?.addEventListener('click', async () => {
+          await navigator.clipboard.writeText('code .');
+          document.querySelector('#open-vscode').textContent = 'Copied: code .';
+        });
+        document.querySelector('#copy-claude')?.addEventListener('click', async () => {
+          await navigator.clipboard.writeText(claudeJson);
+          document.querySelector('#copy-claude').textContent = 'Config copied!';
+        });
+      };
+
+      document.querySelector('#open-equip')?.addEventListener('click', () => modal.showModal());
+      document.querySelector('#close-equip')?.addEventListener('click', () => modal.close());
+      document.querySelectorAll('.equip-tab').forEach((tab) => tab.addEventListener('click', () => { selectedClient = tab.dataset.client; renderPanel(); }));
+
+      document.querySelector('#mark-equipped')?.addEventListener('click', () => {
+        const packageReady = document.querySelector('#setup-package').checked;
+        const filesReady = document.querySelector('#setup-files').checked;
+        if (!packageReady || !filesReady) {
+          status.textContent = 'Please complete the package and file steps first.';
+          return;
+        }
+        let equipped = {};
+        try { equipped = JSON.parse(localStorage.getItem(setupKey) ?? '{}'); } catch {}
+        equipped[selectedClient] = true;
+        localStorage.setItem(setupKey, JSON.stringify(equipped));
+        markClientStatus();
+      });
+
+      renderPanel();
+
+      document.querySelector('#pin-recipe')?.addEventListener('click', () => {
+        const key = 'potiondex-belt';
+        let ids = [];
+        try { ids = JSON.parse(localStorage.getItem(key) ?? '[]'); } catch {}
+        if (!ids.includes(recipe.id) && ids.length < 5) {
+          localStorage.setItem(key, JSON.stringify([...ids, recipe.id]));
+          document.querySelector('#pin-recipe').textContent = 'Pinned!';
+          let activity = {};
+          try { activity = JSON.parse(localStorage.getItem('potiondex-activity') ?? '{"dates":[]}'); } catch {}
+          const today = new Date().toISOString().slice(0, 10);
+          localStorage.setItem('potiondex-activity', JSON.stringify({ dates: [...new Set([...(activity.dates ?? []), today])] }));
+        }
+      });
+
+      document.querySelector('#copy-starter')?.addEventListener('click', async () => {
+        await navigator.clipboard.writeText(recipe.starter_prompt);
+        document.querySelector('#copy-starter').textContent = 'Copied!';
+        let activity = {};
+        try { activity = JSON.parse(localStorage.getItem('potiondex-activity') ?? '{"dates":[]}'); } catch {}
+        const today = new Date().toISOString().slice(0, 10);
+        localStorage.setItem('potiondex-activity', JSON.stringify({ dates: [...new Set([...(activity.dates ?? []), today])] }));
+      });
+
+      document.querySelector('#remind-recipe')?.addEventListener('click', () => {
+        const now = new Date();
+        const stamp = (date) => date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+        const start = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+        start.setMinutes(Math.floor(start.getMinutes() / 15) * 15);
+        const end = new Date(start.getTime() + 30 * 60 * 1000);
+        const deepLink = `${location.origin}/recipes/${recipe.id}`;
+        const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//PotionDex//Daily Potion//EN\r\nBEGIN:VEVENT\r\nUID:${recipe.id}-${stamp(now)}@potiondex.local\r\nDTSTAMP:${stamp(now)}\r\nDTSTART:${stamp(start)}\r\nDTEND:${stamp(end)}\r\nRRULE:FREQ=DAILY\r\nSUMMARY:${recipe.title}\r\nDESCRIPTION:Open ${recipe.title}: ${deepLink}\r\nURL:${deepLink}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
+        downloadText(`${recipe.id}-daily.ics`, ics, 'text/calendar;charset=utf-8');
+      });
+
+      document.querySelector('#taste-potion')?.addEventListener('click', async () => {
+        const button = document.querySelector('#taste-potion');
+        const result = document.querySelector('#taste-result');
+        const location = document.querySelector('#taste-location')?.value || 'Zurich';
+        button.disabled = true;
+        button.textContent = 'Brewing…';
+        result.classList.remove('hidden');
+        result.textContent = 'Tasting a safe preview—no account or MCP credentials needed…';
+        try {
+          const response = await fetch('/api/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: recipe.id, location }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Preview unavailable');
+          const tracks = data.result.tracks?.length ? `<p class="mt-3 text-sm"><strong>Sample set:</strong> ${data.result.tracks.join(' · ')}</p>` : '';
+          result.innerHTML = `<p class="text-xs font-black uppercase tracking-[0.12em] text-[#C96D45]">Demo preview · not stored</p><h3 class="mt-2 text-xl font-black">${data.result.title}</h3><p class="mt-2 leading-7 text-[#687262]">${data.result.summary}</p>${tracks}<p class="mt-3 text-xs font-bold text-[#7A806F]">The real Potion may change files or playlists and requires your AI client plus any tool sign-in.</p>`;
+        } catch (error) {
+          result.textContent = error instanceof Error ? error.message : 'Could not brew this preview.';
+        } finally {
+          button.disabled = false;
+          button.textContent = 'Taste again';
+        }
+      });
+    </script>
+  </body>
+</html>
