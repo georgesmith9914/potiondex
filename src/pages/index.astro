@@ -28,7 +28,11 @@ const todaysBrewIngredients = todaysBrew?.ingredients.map(({ ingredient_id }) =>
           <span class="grid h-11 w-11 place-items-center rounded-2xl bg-[#C96D45] text-2xl shadow-[0_4px_0_#8D4B32]">⚗️</span>
           PotionDex
         </a>
-        <div class="rounded-full border border-[#CDBFA7] bg-white/60 px-4 py-2 text-sm font-bold">5 recipes · 8 ingredients</div>
+        <div class="flex items-center gap-2">
+          <a href="https://github.com/sponsors/georgesmith9914" target="_blank" rel="noreferrer" class="hidden rounded-full border border-[#C96D45] px-3 py-2 text-xs font-black text-[#9B4C31] sm:inline-flex">💛 Sponsors</a>
+          <a href="https://ko-fi.com/M1P22BJ8BB" target="_blank" rel="noreferrer" class="rounded-full bg-[#72A4F2] px-3 py-2 text-xs font-black text-white">☕ Ko-fi</a>
+          <div class="hidden rounded-full border border-[#CDBFA7] bg-white/60 px-4 py-2 text-sm font-bold md:block">5 recipes · 8 ingredients</div>
+        </div>
       </nav>
 
       <section class="grid items-end gap-8 py-14 lg:grid-cols-[1fr_420px]">
