@@ -9,7 +9,13 @@ const source = recipes.find((recipe) => recipe.id === sourceId);
 ---
 
 <html lang="en">
-  <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width" /><title>Remix a recipe — PotionDex</title></head>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Remix a recipe — PotionDex</title>
+    <!-- Privacy-friendly analytics by Umami -->
+    <script defer src="https://analytics.potiondex.com/script.js" data-website-id="d34f4183-a327-4938-bf44-490f9d09c6b2"></script>
+  </head>
   <body class="min-h-screen bg-[#F6F0E4] text-[#2F4637]">
     <main class="mx-auto max-w-3xl px-5 py-10">
       <a href={source ? `/recipes/${source.id}` : '/'} class="font-black">← Back</a>
