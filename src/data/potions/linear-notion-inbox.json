@@ -1,0 +1,23 @@
+{
+  "id": "linear-notion-inbox",
+  "title": "Linear → Notion Inbox",
+  "tagline": "Review recent Linear issues and create approved Notion pages without persistent server credentials.",
+  "author": "PotionDex Community",
+  "vibe_tags": ["Planning", "Automation", "Private Sync"],
+  "ingredients": [
+    { "ingredient_id": "linear", "allowed_tools": ["list_issues", "get_issue"] },
+    { "ingredient_id": "notion", "allowed_tools": ["search", "create_page"] }
+  ],
+  "system_prompt": "You coordinate an explicit Linear-to-Notion sync. Never change or create records before both OAuth connections are active and the destination page is confirmed. Read recent issues, deduplicate by Linear identifier, and create one concise Notion page per new issue. Report created, skipped, and failed results without exposing OAuth secrets.",
+  "starter_prompt": "Connect my Linear and Notion accounts, review the recent issues, and create approved Notion pages for new items.",
+  "time_anchor": "6 PM Wind-Down",
+  "daily_dynamic": true,
+  "slash_command": "linear-notion",
+  "reminder_minutes": 1080,
+  "skills": [{
+    "id": "linear-notion-dedup-sync",
+    "name": "Linear → Notion Dedup Sync",
+    "description": "Read recent Linear issues and create approved, deduplicated Notion pages with short-lived OAuth.",
+    "instructions": "## Ordered workflow\n1. Confirm that Linear and Notion OAuth sessions are connected for this browser session.\n2. Ask which Notion parent page should receive the issues.\n3. Fetch recent Linear issues.\n4. Search Notion for the Linear identifier and title before creating.\n5. Skip exact duplicates and list failures separately.\n6. Create only explicitly approved pages with status, issue link, and a short summary.\n7. Clear OAuth session cookies after the sync.\n\n## Safety\nNever persist access or refresh tokens on PotionDex. Never print authorization headers or provider secrets. Do not modify an existing Notion page without explicit approval."
+  }]
+}

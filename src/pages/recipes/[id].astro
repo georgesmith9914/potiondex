@@ -100,7 +100,7 @@ const socialDescription = recipe.tagline;
     <dialog id="equip-modal" class="m-auto w-[min(680px,calc(100%-2rem))] rounded-[28px] border border-[#D8CDB9] bg-[#FFFDF7] p-0 text-[#2F4637] shadow-2xl">
       <div class="border-b border-[#D8CDB9] p-5 sm:p-6">
         <div class="flex items-start justify-between gap-4"><div><p class="text-sm font-black uppercase tracking-[0.16em] text-[#C96D45]">One-time setup</p><h2 class="mt-1 text-3xl font-black">Equip {recipe.title}</h2></div><button id="close-equip" class="grid h-10 w-10 place-items-center rounded-full bg-[#F0E3CB] text-xl font-black" aria-label="Close">×</button></div>
-        <div class="mt-5 flex flex-wrap gap-2"><button class="equip-tab rounded-full bg-[#3F6047] px-4 py-2 text-sm font-black text-white" data-client="vscode">VS Code</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="claude">Claude</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="cursor">Cursor</button></div>
+        <div class="mt-5 flex flex-wrap gap-2"><button class="equip-tab rounded-full bg-[#3F6047] px-4 py-2 text-sm font-black text-white" data-client="vscode">VS Code</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="claude">Claude</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="cursor">Cursor</button>{recipe.ingredients.some(({ ingredient_id }) => ingredient_id === 'linear' || ingredient_id === 'notion') && <button class="equip-tab rounded-full border border-[#C96D45] px-4 py-2 text-sm font-bold" data-client="potiondex">PotionDex Runtime</button>}</div>
       </div>
       <div class="p-5 sm:p-6">
         <div id="equip-panel" class="space-y-4"></div>
@@ -148,7 +148,7 @@ const socialDescription = recipe.tagline;
         let equipped = {};
         try { equipped = JSON.parse(localStorage.getItem(setupKey) ?? '{}'); } catch {}
         const isEquipped = equipped[selectedClient] === true;
-        status.textContent = isEquipped ? `Looks equipped in ${selectedClient === 'vscode' ? 'VS Code' : selectedClient === 'claude' ? 'Claude' : 'Cursor'}!` : 'This setup has not been marked complete yet.';
+        status.textContent = isEquipped ? `Looks equipped in ${selectedClient === 'vscode' ? 'VS Code' : selectedClient === 'claude' ? 'Claude' : selectedClient === 'cursor' ? 'Cursor' : 'PotionDex'}!` : 'This setup has not been marked complete yet.';
       };
 
       const downloadPackage = async (client) => {
@@ -170,6 +170,11 @@ const socialDescription = recipe.tagline;
           panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">2-minute VS Code setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP into a folder you already open in VS Code.</li><li>Windows: open that folder and double-click setup-vscode.bat. macOS/Linux: open Terminal in that folder and run sh setup-vscode.sh.</li><li>Reload VS Code, open Copilot Chat, and select ${recipe.title}.</li><li>Approve MCP tools only when prompted, complete any OAuth sign-in, then run /${recipe.slash_command ?? recipe.id}.</li></ol><button id="download-vscode" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button> <button id="open-vscode" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Copy code . command</button></div>`;
         } else if (selectedClient === 'claude') {
           panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">Claude setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP.</li><li>Open Claude Desktop Settings → Developer → Edit Config.</li><li>Merge mcpServers from claude_desktop_config.json, preserving unrelated servers.</li><li>Restart Claude, approve sign-in if prompted, and paste the starter prompt.</li></ol><button id="download-claude" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button> <button id="copy-claude" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Copy config</button></div>`;
+        } else if (selectedClient === 'potiondex') {
+          const runtimeLink = recipe.ingredients.some(({ ingredient_id }) => ingredient_id === 'linear')
+            ? '/private/linear-notion'
+            : '/private/linear-notion';
+          panel.innerHTML = `<div class="rounded-2xl border border-[#C96D45] p-4"><p class="font-black">Run privately on PotionDex</p><p class="mt-1 text-sm leading-6 text-[#687262]">Uses the same MCP servers, Agent, Prompt, and Skills as the native exports. OAuth stays in short-lived browser session cookies and is cleared after private sync.</p><a href="${runtimeLink}" class="mt-3 inline-flex rounded-xl bg-[#C96D45] px-4 py-2.5 font-black text-white">Open private runtime</a> <button id="download-potiondex" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Download identical package</button></div><div class="rounded-2xl bg-[#E7EAD9] p-4 text-sm leading-6"><p class="font-black">Credential boundary</p><p>PotionDex stores no user access or refresh token and does not persist private provider responses. Runtime access expires after a short browser session.</p></div>`;
         } else {
           panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">Cursor setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP into the workspace root.</li><li>Restart Cursor or reload the window.</li><li>Open Agent mode and confirm MCP servers appear.</li><li>Approve OAuth if prompted, then paste the starter prompt and review tool approvals.</li></ol><button id="download-cursor" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button></div>`;
         }
@@ -178,6 +183,7 @@ const socialDescription = recipe.tagline;
         document.querySelector('#download-vscode')?.addEventListener('click', () => downloadPackage('vscode'));
         document.querySelector('#download-claude')?.addEventListener('click', () => downloadPackage('claude'));
         document.querySelector('#download-cursor')?.addEventListener('click', () => downloadPackage('cursor'));
+        document.querySelector('#download-potiondex')?.addEventListener('click', () => downloadPackage('potiondex'));
         document.querySelector('#open-vscode')?.addEventListener('click', async () => {
           await navigator.clipboard.writeText('code .');
           document.querySelector('#open-vscode').textContent = 'Copied: code .';

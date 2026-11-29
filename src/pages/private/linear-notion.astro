@@ -1,0 +1,68 @@
+---
+import '../../styles/global.css';
+
+const provider = Astro.url.searchParams.get('provider');
+const connected = Astro.url.searchParams.get('connected');
+const oauthError = Astro.url.searchParams.get('error');
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Linear → Notion Private Sync — PotionDex</title>
+  </head>
+  <body class="min-h-screen bg-[#F6F0E4] text-[#2F4637]">
+    <main class="mx-auto max-w-3xl px-5 py-10">
+      <a href="/" class="font-black">← Back to PotionDex</a>
+      <section class="mt-6 rounded-[32px] border border-[#D8CDB9] bg-[#FFFDF7] p-6 sm:p-9">
+        <p class="text-sm font-black uppercase tracking-[0.16em] text-[#C96D45]">Ephemeral private preview</p>
+        <h1 class="mt-2 text-4xl font-black">Linear → Notion Sync</h1>
+        <p class="mt-3 leading-7 text-[#687262]">Connect both services, review one-time access, and run an approved sync. Access tokens are short-lived browser cookies and are cleared after the sync; PotionDex does not write them to disk or a database.</p>
+
+        {oauthError && <div class="mt-5 rounded-2xl border border-[#C96D45] bg-[#FFF1E6] p-4 text-sm font-bold">OAuth error: {oauthError}</div>}
+        {connected === '1' && provider && <div class="mt-5 rounded-2xl border border-[#8BAC82] bg-[#EDF4EA] p-4 text-sm font-black">{provider === 'linear' ? 'Linear' : 'Notion'} connected for this short browser session.</div>}
+
+        <div class="mt-8 grid gap-4 sm:grid-cols-2">
+          <a href="/api/private/oauth/start?provider=linear" class="rounded-2xl border border-[#C96D45] px-5 py-4 text-center font-black text-[#9B4C31]">1. Connect Linear</a>
+          <a href="/api/private/oauth/start?provider=notion" class="rounded-2xl border border-[#C96D45] px-5 py-4 text-center font-black text-[#9B4C31]">2. Connect Notion</a>
+        </div>
+
+        <div class="mt-6 rounded-2xl bg-[#E7EAD9] p-5">
+          <h2 class="text-xl font-black">What this sync does</h2>
+          <ul class="mt-3 list-disc space-y-2 pl-5 text-sm leading-6">
+            <li>Reads up to ten recent Linear issues.</li>
+            <li>Checks Notion titles to avoid obvious duplicates.</li>
+            <li>Creates one page in the configured Notion parent page.</li>
+            <li>Clears session access cookies after one sync.</li>
+          </ul>
+        </div>
+
+        <button id="run-sync" class="mt-6 w-full rounded-2xl bg-[#3F6047] px-5 py-4 font-black text-white">Run approved sync</button>
+        <div id="sync-result" class="mt-5 hidden rounded-2xl border border-[#D8CDB9] bg-white p-5 text-sm leading-7" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <script>
+      document.querySelector('#run-sync')?.addEventListener('click', async () => {
+        const button = document.querySelector('#run-sync');
+        const result = document.querySelector('#sync-result');
+        button.disabled = true;
+        button.textContent = 'Syncing…';
+        result.classList.remove('hidden');
+        result.textContent = 'Checking connections and creating approved Notion pages…';
+        try {
+          const response = await fetch('/api/private/sync', { method: 'POST' });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || 'Private sync failed');
+          result.innerHTML = `<p class="font-black">Sync complete</p><p>Linear issues checked: ${data.issueCount}</p><p>Notion pages created: ${data.createdCount}</p><p>Duplicates skipped: ${data.skippedCount}</p>`;
+        } catch (error) {
+          result.textContent = error instanceof Error ? error.message : 'Private sync failed';
+        } finally {
+          button.disabled = false;
+          button.textContent = 'Run again';
+        }
+      });
+    </script>
+  </body>
+</html>

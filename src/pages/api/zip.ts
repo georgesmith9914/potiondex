@@ -7,7 +7,7 @@ const potionFiles = import.meta.glob('../../data/potions/*.json', { eager: true,
 export const GET: APIRoute = async ({ url }) => {
   const id = url.searchParams.get('id');
   const client = url.searchParams.get('client') ?? 'vscode';
-  if (!id || !['vscode', 'claude', 'cursor'].includes(client)) {
+  if (!id || !['vscode', 'claude', 'cursor', 'potiondex'].includes(client)) {
     return new Response(JSON.stringify({ error: 'Invalid setup package request' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
   }
 
@@ -38,16 +38,19 @@ export const GET: APIRoute = async ({ url }) => {
   const ingredientLines = ingredients.map((item) => `- ${item.emoji} ${item.name}: ${item.permission_badge}`).join('\n');
   const skillLines = (recipe.skills ?? []).map((skill) => `- ${skill.name}: ${skill.description}`).join('\n');
 
-  const clientSteps = client === 'vscode'
-    ? `## VS Code with GitHub Copilot setup\n1. Open or create a folder you trust in VS Code. This folder is the workspace.\n2. Extract this entire ZIP directly into that folder.\n3. Windows: double-click setup-vscode.bat. macOS/Linux: open Terminal here and run sh setup-vscode.sh.\n4. Reload VS Code or run Developer: Reload Window.\n5. Open Copilot Chat and choose Agent mode.\n6. Select the ${recipe.title} agent from the Agent picker.\n7. When VS Code asks for MCP approval, approve only the ingredients below.\n8. If Spotify or another service opens a browser login, complete it once.\n9. Type /${slash} and press Enter.\n\nThe ZIP contains .mcp.json, .github/agents/${recipe.id}.agent.md, .github/prompts/${slash}.prompt.md, and optional .github/skills/*/SKILL.md folders.`
-    : client === 'claude'
-      ? `## Claude Desktop setup\n1. Download and extract this ZIP.\n2. Open Claude Desktop.\n3. Open Settings > Developer > Edit Config.\n4. Add the mcpServers from claude_desktop_config.json under the existing mcpServers object; do not replace unrelated servers.\n5. Restart Claude completely.\n6. Approve sign-in in the browser if Spotify or another ingredient prompts you.\n7. Open a new conversation and paste the starter prompt.`
-      : `## Cursor setup\n1. Open or create a folder you trust in Cursor.\n2. Extract this ZIP into the workspace root. Keep the hidden .cursor paths.\n3. Restart Cursor or reload the window.\n4. Open Agent mode and confirm the MCP servers appear.\n5. Approve sign-in if a browser login appears.\n6. Paste the starter prompt and review every tool approval.`;
+  const clientSteps = client === 'potiondex'
+    ? `## PotionDex Runtime setup\n1. Open the private runtime page in this Potion.\n2. Connect Linear and Notion with their OAuth screens.\n3. Confirm the Notion destination page configured by the server.\n4. Run the approved sync once; access cookies expire after ten minutes.\n5. The package still contains identical .mcp.json, Agent, Prompt, and Skill files for your own native client.`
+    : client === 'vscode'
+      ? `## VS Code with GitHub Copilot setup\n1. Open or create a folder you trust in VS Code. This folder is the workspace.\n2. Extract this entire ZIP directly into that folder.\n3. Windows: double-click setup-vscode.bat. macOS/Linux: open Terminal here and run sh setup-vscode.sh.\n4. Reload VS Code or run Developer: Reload Window.\n5. Open Copilot Chat and choose Agent mode.\n6. Select the ${recipe.title} agent from the Agent picker.\n7. When VS Code asks for MCP approval, approve only the ingredients below.\n8. Complete OAuth sign-in if a browser login opens.\n9. Type /${slash} and press Enter.\n\nThe ZIP contains .mcp.json, .github/agents/${recipe.id}.agent.md, .github/prompts/${slash}.prompt.md, and optional .github/skills/*/SKILL.md folders.`
+      : client === 'claude'
+        ? `## Claude Desktop setup\n1. Download and extract this ZIP.\n2. Open Claude Desktop.\n3. Open Settings > Developer > Edit Config.\n4. Add the mcpServers from claude_desktop_config.json under the existing mcpServers object; do not replace unrelated servers.\n5. Restart Claude completely.\n6. Approve sign-in in the browser if prompted.\n7. Open a new conversation and paste the starter prompt.`
+        : `## Cursor setup\n1. Open or create a folder you trust in Cursor.\n2. Extract this ZIP into the workspace root. Keep the hidden .cursor paths.\n3. Restart Cursor or reload the window.\n4. Open Agent mode and confirm the MCP servers appear.\n5. Approve sign-in if a browser login appears.\n6. Paste the starter prompt and review every tool approval.`;
 
-  const readme = `# Equip ${recipe.title}\n\nPotionDex setup package for ${client === 'vscode' ? 'VS Code with GitHub Copilot' : client === 'claude' ? 'Claude' : 'Cursor'}.\n\n${recipe.tagline}\n\n## Before you start\n- Use a workspace or folder you trust.\n- Keep API keys and OAuth tokens out of chat and Git.\n- The files are local configuration; PotionDex does not run your AI or store conversations.\n\n## Ingredients and permissions\n${ingredientLines}\n\n${skillLines ? `## Included Skills\n${skillLines}\n\n` : ''}${clientSteps}\n\n## Starter prompt\n${recipe.starter_prompt}\n\n## If setup fails\n- MCP not detected: reopen or reload the client.\n- Browser login missing: complete OAuth, then restart the client.\n- Missing environment variable: the setup guide will name it in the MCP configuration.\n- Tool approval declined: the Potion stops before that ingredient runs.\n`;
+  const packageLabel = client === 'vscode' ? 'VS Code with GitHub Copilot' : client === 'claude' ? 'Claude' : client === 'cursor' ? 'Cursor' : 'PotionDex Runtime';
+  const readme = `# Equip ${recipe.title}\n\nPotionDex setup package for ${packageLabel}.\n\n${recipe.tagline}\n\n## Before you start\n- Use a workspace or folder you trust.\n- Keep API keys and OAuth tokens out of chat and Git.\n- The files are local configuration; PotionDex does not run or store private credentials.\n\n## Ingredients and permissions\n${ingredientLines}\n\n${skillLines ? `## Included Skills\n${skillLines}\n\n` : ''}${clientSteps}\n\n## Starter prompt\n${recipe.starter_prompt}\n\n## If setup fails\n- MCP not detected: reopen or reload the client.\n- Browser login missing: complete OAuth, then restart the client.\n- Missing environment variable: configure it on the server or MCP host.\n- Tool approval declined: the Potion stops before that ingredient runs.\n`;
 
   zip.file('README.md', readme);
-  if (client === 'vscode') {
+  if (client === 'vscode' || client === 'potiondex') {
     const windowsInstaller = `param([string]$Workspace=(Get-Location).Path)
 $source=(Split-Path -Parent $MyInvocation.MyCommand.Path)
 New-Item -ItemType Directory -Force -Path (Join-Path $Workspace '.github') | Out-Null
@@ -109,6 +112,9 @@ Copy-Item (Join-Path $source '.cursor\rules') (Join-Path $Workspace '.cursor') -
 Write-Host 'Cursor files installed. Reload Cursor and run the starter prompt in Agent mode.'
 `);
     zip.file('setup-cursor.bat', '@echo off\npowershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-cursor.ps1"\npause\n');
+  }
+  if (client === 'potiondex') {
+    zip.file('RUNTIME.txt', `PotionDex Runtime\n\nThis package preserves the same .mcp.json, Agent, Prompt, and Skill files.\nOpen /private/linear-notion for the hosted OAuth prototype.\nThe runtime uses short-lived browser cookies and never persists user access tokens.\n`);
   }
 
   const bytes = await zip.generateAsync({ type: 'arraybuffer' });

@@ -29,9 +29,10 @@ const todaysBrewIngredients = todaysBrew?.ingredients.map(({ ingredient_id }) =>
           PotionDex
         </a>
         <div class="flex items-center gap-2">
+          <a href="/private/linear-notion" class="hidden rounded-full border border-[#6F8167] px-3 py-2 text-xs font-black text-[#50634A] md:inline-flex">Private sync</a>
           <a href="https://github.com/sponsors/georgesmith9914" target="_blank" rel="noreferrer" class="hidden rounded-full border border-[#C96D45] px-3 py-2 text-xs font-black text-[#9B4C31] sm:inline-flex">💛 Sponsors</a>
           <a href="https://ko-fi.com/M1P22BJ8BB" target="_blank" rel="noreferrer" class="rounded-full bg-[#72A4F2] px-3 py-2 text-xs font-black text-white">☕ Ko-fi</a>
-          <div class="hidden rounded-full border border-[#CDBFA7] bg-white/60 px-4 py-2 text-sm font-bold md:block">5 recipes · 8 ingredients</div>
+          <div class="hidden rounded-full border border-[#CDBFA7] bg-white/60 px-4 py-2 text-sm font-bold md:block">{recipes.length} potions · {pantry.length} ingredients</div>
         </div>
       </nav>
 
