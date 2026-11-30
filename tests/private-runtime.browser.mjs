@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { chromium } from 'playwright';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+// Test a freshly built server on an unused port, never the developer's running instance.
+const probe = createServer();
+await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+const port = probe.address().port;
+await new Promise((resolve) => probe.close(resolve));
+const base = `http://127.0.0.1:${port}`;
+const server = spawn(process.execPath, ['dist/server/entry.mjs'], {
+  env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), OAUTH_REDIRECT_BASE: base },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let browser;
+const watchdog = setTimeout(() => { server.kill(); console.error('Browser suite exceeded 60 seconds'); process.exit(1); }, 60_000);
+try {
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Test server did not start')), 20_000);
+    server.once('error', reject);
+    server.once('exit', (code) => { clearTimeout(timeout); reject(new Error(`Test server exited: ${code}`)); });
+    const started = (chunk) => {
+      if (chunk.toString().includes('Server listening')) { clearTimeout(timeout); resolve(); }
+    };
+    server.stdout.on('data', started);
+    server.stderr.on('data', started);
+  });
+  browser = await chromium.launch({ headless: true });
+  console.log('Test server and Chromium ready');
+  const errors = [];
+  const anonymous = await browser.newPage();
+  anonymous.setDefaultTimeout(15_000);
+  anonymous.on('pageerror', (error) => errors.push(error.message));
+  await anonymous.goto(`${base}/private/linear-notion`);
+  console.log('Private page loaded');
+  await anonymous.waitForFunction(() => document.querySelector('#linear-status')?.textContent !== 'Checking…');
+  console.log('Disconnected status loaded');
+  assert(await anonymous.locator('#run-sync').isDisabled());
+  assert(await anonymous.locator('#preview-brew').isDisabled());
+  assert(await anonymous.locator('#destination-page').isDisabled());
+  const [cleared] = await Promise.all([
+    anonymous.waitForResponse('**/api/private/disconnect'),
+    anonymous.locator('#disconnect-private').click(),
+  ]);
+  console.log(`Disconnect response: ${cleared.status()}`);
+  assert.equal(cleared.status(), 200);
+  await anonymous.getByRole('button', { name: 'Session cleared', exact: true }).waitFor();
+  const status = await anonymous.request.get(`${base}/api/private/status`);
+  console.log('Anonymous API status loaded');
+  assert.match(status.headers()['cache-control'], /no-store/);
+  assert.equal((await status.json()).destination, null);
+  assert.equal((await anonymous.request.get(`${base}/api/private/destinations`)).status(), 401);
+  await anonymous.goto(`${base}/recipes/linear-notion-inbox`);
+  assert.equal(await anonymous.locator('h1').textContent(), 'Loose Ends → Little Wins');
+  assert.equal(await anonymous.locator('#taste-section').count(), 0);
+  await anonymous.locator('#open-equip').click();
+  await anonymous.getByRole('button', { name: 'PotionDex Runtime preview', exact: true }).click();
+  await anonymous.getByText('Bring your little wins home', { exact: true }).waitFor();
+  console.log('PASS actual server: disconnected state, disabled run, clear session, private API guards');
+
+  // Provider APIs are mocked per independent browser context. API isolation itself is
+  // tested separately in private-runtime.test.ts using real session handlers.
+  const fixtures = [];
+  for (const name of ['Alice', 'Bob']) {
+    const context = await browser.newContext();
+    context.setDefaultTimeout(15_000);
+    const id = name === 'Alice' ? 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa' : 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
+    let destination = null;
+    let connected = true;
+    let runCount = 0;
+    let previewCount = 0;
+    let mode = 'normal';
+    await context.route('**/api/private/**', async (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname;
+      let data;
+      if (path.endsWith('/status')) data = { connected: { linear: connected, notion: connected }, configured: { linear: true, notion: true }, destination, running: false };
+      else if (path.endsWith('/destinations') && req.method() === 'GET') data = { destinations: [{ id, title: `${name} inbox` }], nextCursor: null };
+      else if (path.endsWith('/destinations')) {
+        assert.equal(req.postDataJSON().pageId, id);
+        destination = { id, title: `${name} inbox` };
+        data = { destination };
+      } else if (path.endsWith('/preview')) {
+        assert.equal(req.postDataJSON().destinationId, id);
+        if (mode === 'error') { await route.fulfill({ status: 502, json: { error: 'Check the pages shared with Notion, then peek again. No pages were created.' } }); return; }
+        previewCount++;
+        data = { plan: { id: `${name}-preview-${previewCount}`, expiresAt: (await req.frame().evaluate(() => Date.now())) + 300_000, destination, issues: mode === 'empty' ? [] : [
+          { id: 'fresh-issue', identifier: 'ABC-1', title: `${name} <draft> task`, url: 'https://linear.app/issue/1', status: 'In progress', action: 'create' },
+          { id: 'old-issue', identifier: 'ABC-2', title: 'Already imported issue', url: 'https://linear.app/issue/2', status: 'Done', action: 'skip' },
+        ] } };
+      } else if (path.endsWith('/sync')) {
+        assert.equal(req.postDataJSON().destinationId, id);
+        assert.equal(req.postDataJSON().previewId, `${name}-preview-${previewCount}`);
+        runCount++;
+        connected = false;
+        destination = null;
+        data = mode === 'empty' ? { issueCount: 0, createdCount: 0, skippedCount: 0 } : { issueCount: 2, createdCount: 1, skippedCount: 1 };
+      } else if (path.endsWith('/disconnect')) {
+        connected = false;
+        destination = null;
+        data = { ok: true };
+      } else throw new Error(`Unexpected browser request ${path}`);
+      await route.fulfill({ json: data });
+    });
+    const page = await context.newPage();
+    await page.clock.install({ time: new Date() });
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`${base}/private/linear-notion`);
+    await page.locator('#destination-page option', { hasText: `${name} inbox` }).waitFor({ state: 'attached' });
+    assert(!(await page.locator('#destination-page').textContent()).includes(name === 'Alice' ? 'Bob' : 'Alice'));
+    assert(await page.locator('#run-sync').isDisabled());
+    await page.selectOption('#destination-page', id);
+    await page.getByText(`Pages will be created inside “${name} inbox”.`, { exact: true }).waitFor();
+    assert(await page.locator('#run-sync').isDisabled());
+    assert(await page.locator('#confirm-sync').isDisabled());
+    await page.locator('#preview-brew').click();
+    await page.getByText(`${name} <draft> task`, { exact: true }).waitFor();
+    assert.equal(await page.locator('#preview-issues li').count(), 2);
+    assert.equal(await page.locator('#preview-issues draft').count(), 0);
+    assert.match(await page.locator('#preview-summary').textContent(), /1 to create · 1 already tucked away/);
+    assert(await page.locator('#run-sync').isDisabled());
+    await page.locator('#confirm-sync').check();
+    assert(await page.locator('#run-sync').isEnabled());
+    assert.match(await page.locator('#run-sync').textContent(), new RegExp(name));
+    // Pinning may store only the public shortcut, never issue or destination data.
+    await page.locator('#pin-brew').click();
+    const stored = await page.evaluate(() => ({ ...localStorage }));
+    assert.deepEqual(JSON.parse(stored['potiondex-belt']), ['linear-notion-inbox']);
+    assert.equal(Object.keys(stored).length, 1);
+    fixtures.push({ page, getRuns: () => runCount, getPreviews: () => previewCount, setMode: (next) => { mode = next; } });
+  }
+  await fixtures[0].page.locator('#run-sync').click();
+  await fixtures[0].page.getByText('Your loose ends have landed.', { exact: true }).waitFor();
+  assert.match(await fixtures[0].page.locator('#result-detail').textContent(), /1 page created · 1 already tucked away · 2 issues reviewed/);
+  assert.equal(fixtures[0].getRuns(), 1);
+  assert.equal(fixtures[1].getRuns(), 0);
+  assert(await fixtures[1].page.locator('#run-sync').isEnabled());
+  assert.match(await fixtures[1].page.locator('#destination-status').textContent(), /Bob inbox/);
+  // A refresh of the snapshot, a destination change, and expiry all require renewed consent.
+  const bob = fixtures[1].page;
+  await bob.locator('#preview-brew').click();
+  await bob.waitForFunction(() => !document.querySelector('#confirm-sync').disabled);
+  assert(!(await bob.locator('#confirm-sync').isChecked()));
+  assert(await bob.locator('#run-sync').isDisabled());
+  await bob.locator('#confirm-sync').check();
+  await bob.selectOption('#destination-page', '');
+  assert(await bob.locator('#run-sync').isDisabled());
+  await bob.getByText('A new home means a fresh preview.', { exact: false }).waitFor();
+  await bob.selectOption('#destination-page', 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb');
+  await bob.getByText('Pages will be created inside “Bob inbox”.', { exact: true }).waitFor();
+  await bob.locator('#preview-brew').click();
+  await bob.waitForFunction(() => !document.querySelector('#confirm-sync').disabled);
+  await bob.locator('#confirm-sync').check();
+  await bob.clock.fastForward(300_001);
+  assert(await bob.locator('#run-sync').isDisabled());
+  assert(await bob.locator('#brew-preview').isHidden());
+  assert.match(await bob.locator('#preview-status').textContent(), /preview has cooled/);
+  assert.equal(fixtures[1].getRuns(), 0);
+  assert.equal(fixtures[1].getPreviews(), 3);
+  await bob.setViewportSize({ width: 390, height: 844 });
+  assert(await bob.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  fixtures[1].setMode('error');
+  await bob.locator('#preview-brew').click();
+  await bob.getByText('Check the pages shared with Notion, then peek again. No pages were created.', { exact: true }).waitFor();
+  assert(await bob.locator('#run-sync').isDisabled());
+  assert(await bob.locator('#brew-preview').isHidden());
+  fixtures[1].setMode('empty');
+  await bob.locator('#preview-brew').click();
+  await bob.getByText(/No loose ends in this batch\. Linear returned no recent issues/).waitFor();
+  assert.equal(await bob.locator('#preview-issues li').count(), 0);
+  await bob.locator('#confirm-sync').check();
+  assert.equal(await bob.locator('#run-sync').textContent(), 'Finish this tidy-up · no new pages');
+  await bob.screenshot({ path: join(tmpdir(), 'potiondex-brew-mobile.png'), fullPage: true });
+  await bob.locator('#run-sync').click();
+  await bob.getByRole('heading', { name: 'No loose ends in this batch.', exact: true }).waitFor();
+  assert.match(await bob.locator('#result-detail').textContent(), /0 pages created · 0 already tucked away · 0 issues reviewed/);
+  await bob.locator('#disconnect-private').click();
+  await bob.getByRole('button', { name: 'Session cleared', exact: true }).waitFor();
+  assert.equal(await bob.locator('#preview-issues li').count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS mocked-provider browser flow: isolated accounts, real preview states, exact approval, safe text, expiry, consent invalidation, private-data-free Belt, mobile layout, and cleanup');
+} finally {
+  clearTimeout(watchdog);
+  await browser?.close();
+  server.kill();
+}

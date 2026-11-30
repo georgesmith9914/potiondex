@@ -32,11 +32,11 @@ Copy `.env.example` and configure only the GitHub publishing credentials on the 
 - `GITHUB_REPO_OWNER`
 - `GITHUB_REPO_NAME`
 
-PotionDex never collects, stores, or proxies MCP OAuth credentials or user conversations.
+Native-client Potions run in the user's own client. The optional hosted private prototype temporarily holds provider access tokens in server RAM to make provider API calls; it does not persist tokens or store conversations. This is a separate, opt-in execution boundary.
 
-### Private Linear → Notion runtime
+### Loose Ends → Little Wins — hosted brewing desk
 
-The private prototype uses short-lived server-memory OAuth sessions. It does not persist user access or refresh tokens.
+The Linear → Notion Potion keeps its stable ID `linear-notion-inbox` and opens at `/private/linear-notion`. Its warm three-step ritual is **gather ingredients → pick a home → peek before you pour**. The private prototype uses short-lived server-memory OAuth sessions. It does not persist user access or refresh tokens.
 
 Configure these Coolify environment variables after registering PotionDex OAuth applications:
 
@@ -45,14 +45,40 @@ Configure these Coolify environment variables after registering PotionDex OAuth 
 - `LINEAR_CLIENT_SECRET`
 - `NOTION_CLIENT_ID`
 - `NOTION_CLIENT_SECRET`
-- `NOTION_PARENT_PAGE_ID`
+
+These are **PotionDex-owned application credentials**, not credentials for an individual user. End users do not register OAuth applications or supply environment variables. There is no global Notion destination setting.
+
+For unrelated users/workspaces, use a **public Notion integration**, with read/insert-content capabilities, and a Linear OAuth application distributed for external users with read access. Complete any provider-required production review, consent configuration, and quota planning; an operator-only development integration is not a multi-user rollout.
 
 The redirect URI for a provider app must be:
 
 - Linear: `https://potiondex.com/api/private/oauth/callback?provider=linear`
 - Notion: `https://potiondex.com/api/private/oauth/callback?provider=notion`
 
-Restart the application after changing provider credentials. Sessions expire after 20 minutes and are cleared after a private sync or disconnect.
+Restart the application after changing provider credentials. Set `OAUTH_REDIRECT_BASE` at **build and runtime** if deploying to a domain other than potiondex.com: Astro's trusted-host allowlist is built from it, while OAuth and mutation checks read it at runtime. Keep Coolify's original Host / forwarded host and HTTPS protocol headers intact. CSRF protection remains enabled. Sessions expire after 20 minutes and are cleared after a private sync or disconnect.
+
+Each user follows this flow:
+
+1. Connect their own Linear account and Notion workspace through the providers' authorization screens.
+2. Share the intended Notion pages with the integration during authorization.
+3. Search/select their own destination page in PotionDex. The server verifies access with **that session's** Notion token, stores the selection only in that session, and rechecks access before execution.
+4. Take a read-only peek. The server reads up to ten recent Linear issues and checks imports in the selected destination. The preview shows each identifier, title, status, and Create/Skip outcome. Previewing never creates a page.
+5. Review the exact list and named destination, check the approval box, and brew once. The server consumes a session-owned, destination-bound snapshot valid for at most five minutes. It never fetches extra issues after approval. Reconnection, destination changes, a new preview, or expiry invalidates the old approval; duplicates are checked again before writes.
+6. See actual created/skipped counts. Only approved new issues become child pages; Linear and existing Notion pages are never edited. On failure, counts describe confirmed writes, not a rollback—check Notion before retrying.
+7. Tokens, destination, and preview state are discarded after execution (including failure), clearing the session, expiry, or server restart. Preview failures retain connections for retry but discard the previous preview. Clearing a session does not revoke the provider's integration grant. A request already in flight may finish after clearing.
+
+Private issue content is displayed only in the current page and temporarily held in server RAM; it is not sent to analytics or browser storage. Pinning the Potion stores only its public ID in the existing local Potion Belt. Native exports share the Potion persona, starter, and review-first Skill instructions; the hosted adapter implements this particular workflow rather than interpreting those files.
+
+Duplicate checks are scoped to the selected destination and use stored Linear issue IDs. Keep issue identifiers in imported titles and the PotionDex marker paragraph intact. Older prototype pages without these markers will not be recognized automatically. Independent sessions targeting the same page can still race; this is not an exactly-once importer.
+
+#### Capacity and deployment boundaries
+
+- The prototype has isolated opaque-cookie sessions, origin checks on mutations, a 10,000-live-session ceiling, bounded OAuth state, and at most 20 active preview/execution operations per process, shared across both routes. These are safety limits, **not evidence of tested thousand-user throughput**. Apply ingress rate limits to connection, page-search, preview, and run routes and monitor provider quotas before public rollout.
+- RAM state is **process-local**: deploy one Node instance, or route each session consistently to its owning instance. Replicas without sticky routing will lose connections. Restarts require users to reconnect. Sticky routing does not provide failover.
+- A horizontally scaled production runtime needs an explicitly designed ephemeral session service (no disk persistence/backups, short TTLs, protected network), distributed execution locks, provider-aware queues/rate limits, and load testing. Do not silently introduce permanent credential storage to achieve scale.
+- This preview is a deterministic Linear/Notion API adapter, not an interpreter for arbitrary MCP configurations or Skill instructions, and it does not run persistent background automations.
+
+Run `npm test` for mocked-provider isolation/security regressions, `npm run build` for the production build, then `npm run test:browser` for Chromium interactions against that fresh build. The browser test uses a separate temporary server and per-context provider mocks; it does not authorize or modify real accounts. Live provider OAuth and write permissions still require testing with registered applications and real accounts before release.
 
 ## Data
 

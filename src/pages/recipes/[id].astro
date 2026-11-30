@@ -70,14 +70,21 @@ const socialDescription = recipe.tagline;
           </div>
         </section>
 
-        <section id="taste-section" class="mt-10 rounded-[24px] border border-[#CDBFA7] bg-[#F7F0DE] p-5">
+        {recipe.id === 'linear-notion-inbox' ? <section class="mt-10 rounded-[24px] border border-[#CDBFA7] bg-[#E7EAD9] p-6">
+          <p class="text-xs font-black uppercase tracking-[0.16em] text-[#9B4C31]">6 PM Wind-Down · a little evening tidy-up</p>
+          <h2 class="mt-2 text-2xl font-black">A peek before you pour</h2>
+          <p class="mt-3 max-w-2xl text-sm leading-7 text-[#50634A]">Gather your recent Linear issues, pick their Notion home, and review what will be created or skipped. Nothing gets written until you approve the exact preview.</p>
+          <div class="mt-4 flex flex-wrap gap-2 text-xs font-bold"><span class="rounded-full border border-[#A8B49C] px-3 py-2">Reads Linear issues</span><span class="rounded-full border border-[#A8B49C] px-3 py-2">Creates Notion child pages</span><span class="rounded-full border border-[#A8B49C] px-3 py-2">No edits or deletes</span></div>
+          <a href="/private/linear-notion" class="mt-5 inline-block rounded-2xl bg-[#3F6047] px-5 py-3 font-black text-white">Brew this Potion on PotionDex →</a>
+          <p class="mt-3 text-xs leading-6 text-[#50634A]">Uses your own connected accounts. Prefer your AI client? Equip the same Potion’s prompts and Skills below.</p>
+        </section> : <section id="taste-section" class="mt-10 rounded-[24px] border border-[#CDBFA7] bg-[#F7F0DE] p-5">
           <div class="flex flex-wrap items-end justify-between gap-4">
             <div><p class="text-sm font-black uppercase tracking-[0.16em] text-[#C96D45]">Instant taste · no sign-in</p><h2 class="mt-1 text-2xl font-black">Try a safe preview</h2></div>
             <label class="text-sm font-bold">Preview location<input id="taste-location" value="Zurich" class="ml-2 rounded-xl border border-[#CDBFA7] bg-white px-3 py-2" /></label>
             <button id="taste-potion" class="rounded-2xl bg-[#C96D45] px-5 py-3 font-black text-white shadow-[0_4px_0_#8D4B32]">Taste the Potion</button>
           </div>
           <div id="taste-result" class="mt-4 hidden rounded-2xl bg-white/75 p-4" aria-live="polite"></div>
-        </section>
+        </section>}
 
         <div class="mt-6 flex flex-wrap gap-3">
           <button id="open-equip" class="rounded-2xl bg-[#3F6047] px-5 py-3 font-black text-white">Equip this Potion</button>
@@ -100,7 +107,7 @@ const socialDescription = recipe.tagline;
     <dialog id="equip-modal" class="m-auto w-[min(680px,calc(100%-2rem))] rounded-[28px] border border-[#D8CDB9] bg-[#FFFDF7] p-0 text-[#2F4637] shadow-2xl">
       <div class="border-b border-[#D8CDB9] p-5 sm:p-6">
         <div class="flex items-start justify-between gap-4"><div><p class="text-sm font-black uppercase tracking-[0.16em] text-[#C96D45]">One-time setup</p><h2 class="mt-1 text-3xl font-black">Equip {recipe.title}</h2></div><button id="close-equip" class="grid h-10 w-10 place-items-center rounded-full bg-[#F0E3CB] text-xl font-black" aria-label="Close">×</button></div>
-        <div class="mt-5 flex flex-wrap gap-2"><button class="equip-tab rounded-full bg-[#3F6047] px-4 py-2 text-sm font-black text-white" data-client="vscode">VS Code</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="claude">Claude</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="cursor">Cursor</button>{recipe.ingredients.some(({ ingredient_id }) => ingredient_id === 'linear' || ingredient_id === 'notion') && <button class="equip-tab rounded-full border border-[#C96D45] px-4 py-2 text-sm font-bold" data-client="potiondex">PotionDex Runtime</button>}</div>
+        <div class="mt-5 flex flex-wrap gap-2"><button class="equip-tab rounded-full bg-[#3F6047] px-4 py-2 text-sm font-black text-white" data-client="vscode">VS Code</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="claude">Claude</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="cursor">Cursor</button>{recipe.id === 'linear-notion-inbox' && <button class="equip-tab rounded-full border border-[#C96D45] px-4 py-2 text-sm font-bold" data-client="potiondex">PotionDex Runtime preview</button>}</div>
       </div>
       <div class="p-5 sm:p-6">
         <div id="equip-panel" class="space-y-4"></div>
@@ -171,10 +178,7 @@ const socialDescription = recipe.tagline;
         } else if (selectedClient === 'claude') {
           panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">Claude setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP.</li><li>Open Claude Desktop Settings → Developer → Edit Config.</li><li>Merge mcpServers from claude_desktop_config.json, preserving unrelated servers.</li><li>Restart Claude, approve sign-in if prompted, and paste the starter prompt.</li></ol><button id="download-claude" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button> <button id="copy-claude" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Copy config</button></div>`;
         } else if (selectedClient === 'potiondex') {
-          const runtimeLink = recipe.ingredients.some(({ ingredient_id }) => ingredient_id === 'linear')
-            ? '/private/linear-notion'
-            : '/private/linear-notion';
-          panel.innerHTML = `<div class="rounded-2xl border border-[#C96D45] p-4"><p class="font-black">Run privately on PotionDex</p><p class="mt-1 text-sm leading-6 text-[#687262]">Uses the same MCP servers, Agent, Prompt, and Skills as the native exports. OAuth stays in short-lived browser session cookies and is cleared after private sync.</p><a href="${runtimeLink}" class="mt-3 inline-flex rounded-xl bg-[#C96D45] px-4 py-2.5 font-black text-white">Open private runtime</a> <button id="download-potiondex" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Download identical package</button></div><div class="rounded-2xl bg-[#E7EAD9] p-4 text-sm leading-6"><p class="font-black">Credential boundary</p><p>PotionDex stores no user access or refresh token and does not persist private provider responses. Runtime access expires after a short browser session.</p></div>`;
+          panel.innerHTML = `<div class="rounded-2xl border border-[#C96D45] p-4"><p class="font-black">Bring your little wins home</p><p class="mt-1 text-sm leading-6 text-[#687262]">Gather your own ingredients, choose a Notion home, and peek at the actual issues before approving a one-time brew. Read-only previews show Create or Skip; only that reviewed list can be imported. This hosted option uses a dedicated Linear/Notion API adapter, not a general MCP or Skill interpreter.</p><a href="/private/linear-notion" class="mt-3 inline-flex rounded-xl bg-[#C96D45] px-4 py-2.5 font-black text-white">Open the brewing desk</a> <button id="download-potiondex" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Download native files + runtime guide</button></div><div class="rounded-2xl bg-[#E7EAD9] p-4 text-sm leading-6"><p class="font-black">A little privacy note</p><p>Your provider tokens and chosen destination stay in isolated temporary server memory for up to twenty minutes. The reviewed issue snapshot lasts up to five minutes and is approved only once. Execution or clearing the session clears temporary server access. Your browser holds an opaque session cookie, not provider tokens.</p></div>`;
         } else {
           panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">Cursor setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP into the workspace root.</li><li>Restart Cursor or reload the window.</li><li>Open Agent mode and confirm MCP servers appear.</li><li>Approve OAuth if prompted, then paste the starter prompt and review tool approvals.</li></ol><button id="download-cursor" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button></div>`;
         }

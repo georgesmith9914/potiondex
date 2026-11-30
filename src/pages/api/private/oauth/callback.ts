@@ -6,10 +6,11 @@ export const GET: APIRoute = async ({ request, url }) => {
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const providerError = url.searchParams.get('error');
-  const redirectBase = import.meta.env.OAUTH_REDIRECT_BASE || 'http://127.0.0.1:4321';
+  const redirectBase = process.env.OAUTH_REDIRECT_BASE || url.origin;
+  const redirect = (path: string) => new Response(null, { status: 302, headers: { Location: new URL(path, redirectBase).toString(), 'Cache-Control': 'no-store' } });
 
   if (providerError) {
-    return Response.redirect(`/private/linear-notion?connected=0&provider=${encodeURIComponent(provider ?? '')}&error=${encodeURIComponent(providerError)}`, 302);
+    return redirect('/private/linear-notion?error=Authorization%20was%20not%20completed');
   }
   if (!provider || !['linear', 'notion'].includes(provider) || !code || !state) {
     return new Response('Invalid OAuth callback', { status: 400, headers: { 'Cache-Control': 'no-store' } });
@@ -26,11 +27,12 @@ export const GET: APIRoute = async ({ request, url }) => {
 
   try {
     if (provider === 'linear') {
-      const clientId = import.meta.env.LINEAR_CLIENT_ID;
-      const clientSecret = import.meta.env.LINEAR_CLIENT_SECRET;
+      const clientId = process.env.LINEAR_CLIENT_ID;
+      const clientSecret = process.env.LINEAR_CLIENT_SECRET;
       if (!clientId || !clientSecret) throw new Error('Linear OAuth is not configured');
       const response = await fetch('https://api.linear.app/oauth/token', {
         method: 'POST',
+        signal: AbortSignal.timeout(15_000),
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
           grant_type: 'authorization_code', code,
@@ -42,11 +44,12 @@ export const GET: APIRoute = async ({ request, url }) => {
       if (!response.ok) throw new Error(`Linear token exchange failed: ${response.status}`);
       token = (await response.json() as { access_token?: string }).access_token;
     } else {
-      const clientId = import.meta.env.NOTION_CLIENT_ID;
-      const clientSecret = import.meta.env.NOTION_CLIENT_SECRET;
+      const clientId = process.env.NOTION_CLIENT_ID;
+      const clientSecret = process.env.NOTION_CLIENT_SECRET;
       if (!clientId || !clientSecret) throw new Error('Notion OAuth is not configured');
       const response = await fetch('https://api.notion.com/v1/oauth/token', {
         method: 'POST',
+        signal: AbortSignal.timeout(15_000),
         headers: {
           'Authorization': `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
           'Content-Type': 'application/json',
@@ -59,14 +62,16 @@ export const GET: APIRoute = async ({ request, url }) => {
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'OAuth exchange failed';
-    return Response.redirect(`/private/linear-notion?connected=0&provider=${provider}&error=${encodeURIComponent(message)}`, 302);
+    return redirect(`/private/linear-notion?connected=0&provider=${provider}&error=${encodeURIComponent(message)}`);
   }
 
   if (!token) return new Response('OAuth provider returned no access token', { status: 502, headers: { 'Cache-Control': 'no-store' } });
-  setProviderToken(session.id, provider as 'linear' | 'notion', token);
+  if (!setProviderToken(session.id, provider as 'linear' | 'notion', token)) {
+    return new Response('Session expired or busy. Reconnect after refreshing.', { status: 409, headers: { 'Cache-Control': 'no-store' } });
+  }
 
   const secure = secureCookiePart(redirectBase);
-  const response = Response.redirect(`/private/linear-notion?connected=1&provider=${provider}`, 302);
+  const response = redirect(`/private/linear-notion?connected=1&provider=${provider}`);
   response.headers.append('Set-Cookie', `pd_private_session=${encodeURIComponent(session.id)}; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=1200${secure}`);
   response.headers.append('Set-Cookie', `pd_oauth_state=; Path=/api/private/oauth; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
   response.headers.set('Cache-Control', 'no-store');

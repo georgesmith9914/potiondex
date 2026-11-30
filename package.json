@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "test": "vitest run",
+    "test:browser": "node tests/private-runtime.browser.mjs",
     "start": "node ./dist/server/entry.mjs",
     "preview": "astro preview",
     "astro": "astro"
@@ -19,6 +21,7 @@
     "zod": "^3.25.76"
   },
   "devDependencies": {
-    "playwright": "^1.65.1"
+    "playwright": "^1.65.1",
+    "vitest": "^5.1.2"
   }
 }

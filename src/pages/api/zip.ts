@@ -15,6 +15,9 @@ export const GET: APIRoute = async ({ url }) => {
   if (!entry) {
     return new Response(JSON.stringify({ error: 'Potion not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
   }
+  if (client === 'potiondex' && id !== 'linear-notion-inbox') {
+    return new Response(JSON.stringify({ error: 'This Potion has no hosted runtime adapter yet.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+  }
 
   const recipe = entry[1] as {
     id: string; title: string; tagline: string; system_prompt: string; starter_prompt: string;
@@ -39,7 +42,7 @@ export const GET: APIRoute = async ({ url }) => {
   const skillLines = (recipe.skills ?? []).map((skill) => `- ${skill.name}: ${skill.description}`).join('\n');
 
   const clientSteps = client === 'potiondex'
-    ? `## PotionDex Runtime setup\n1. Open the private runtime page in this Potion.\n2. Connect Linear and Notion with their OAuth screens.\n3. Confirm the Notion destination page configured by the server.\n4. Run the approved sync once; access cookies expire after ten minutes.\n5. The package still contains identical .mcp.json, Agent, Prompt, and Skill files for your own native client.`
+    ? `## PotionDex brewing desk setup\n1. Open /private/linear-notion from this Potion.\n2. Gather your ingredients: connect your own Linear and Notion accounts through their OAuth screens.\n3. Pick a home from your authorized Notion pages.\n4. Peek at up to ten recent issues. Review their titles, statuses, and Create/Skip outcomes. Taking a peek creates no pages.\n5. Approve that exact preview and destination within five minutes, then brew once. Changing accounts or destination requires a fresh preview. No extra issues are fetched after approval; duplicates are checked again before writes.\n6. Review actual created/skipped counts. Temporary server access is cleared after execution; partial failures are not rolled back. Check Notion before retrying.\n\nProvider tokens and your chosen destination stay only in isolated process-local server memory for up to twenty minutes; issue snapshots last up to five minutes and are one-use. No private issue data goes into browser storage. Clearing a session does not revoke a provider grant or undo an in-flight write.\n\nThis hosted option uses a dedicated Linear/Notion API adapter, not a general MCP or Skill interpreter. The package also contains native-client configuration, Agent, Prompt, and Skill files.`
     : client === 'vscode'
       ? `## VS Code with GitHub Copilot setup\n1. Open or create a folder you trust in VS Code. This folder is the workspace.\n2. Extract this entire ZIP directly into that folder.\n3. Windows: double-click setup-vscode.bat. macOS/Linux: open Terminal here and run sh setup-vscode.sh.\n4. Reload VS Code or run Developer: Reload Window.\n5. Open Copilot Chat and choose Agent mode.\n6. Select the ${recipe.title} agent from the Agent picker.\n7. When VS Code asks for MCP approval, approve only the ingredients below.\n8. Complete OAuth sign-in if a browser login opens.\n9. Type /${slash} and press Enter.\n\nThe ZIP contains .mcp.json, .github/agents/${recipe.id}.agent.md, .github/prompts/${slash}.prompt.md, and optional .github/skills/*/SKILL.md folders.`
       : client === 'claude'
@@ -47,7 +50,7 @@ export const GET: APIRoute = async ({ url }) => {
         : `## Cursor setup\n1. Open or create a folder you trust in Cursor.\n2. Extract this ZIP into the workspace root. Keep the hidden .cursor paths.\n3. Restart Cursor or reload the window.\n4. Open Agent mode and confirm the MCP servers appear.\n5. Approve sign-in if a browser login appears.\n6. Paste the starter prompt and review every tool approval.`;
 
   const packageLabel = client === 'vscode' ? 'VS Code with GitHub Copilot' : client === 'claude' ? 'Claude' : client === 'cursor' ? 'Cursor' : 'PotionDex Runtime';
-  const readme = `# Equip ${recipe.title}\n\nPotionDex setup package for ${packageLabel}.\n\n${recipe.tagline}\n\n## Before you start\n- Use a workspace or folder you trust.\n- Keep API keys and OAuth tokens out of chat and Git.\n- The files are local configuration; PotionDex does not run or store private credentials.\n\n## Ingredients and permissions\n${ingredientLines}\n\n${skillLines ? `## Included Skills\n${skillLines}\n\n` : ''}${clientSteps}\n\n## Starter prompt\n${recipe.starter_prompt}\n\n## If setup fails\n- MCP not detected: reopen or reload the client.\n- Browser login missing: complete OAuth, then restart the client.\n- Missing environment variable: configure it on the server or MCP host.\n- Tool approval declined: the Potion stops before that ingredient runs.\n`;
+  const readme = `# Equip ${recipe.title}\n\nPotionDex setup package for ${packageLabel}.\n\n${recipe.tagline}\n\n## Before you start\n- Use a workspace or folder you trust.\n- Keep API keys and OAuth tokens out of chat and Git.\n- Native files run in your own client. The optional hosted preview temporarily holds authorized provider tokens in server RAM; it does not persist them.\n\n## Ingredients and permissions\n${ingredientLines}\n\n${skillLines ? `## Included Skills\n${skillLines}\n\n` : ''}${clientSteps}\n\n## Starter prompt\n${recipe.starter_prompt}\n\n## If setup fails\n- MCP not detected: reopen or reload the client.\n- Browser login missing: complete OAuth, then restart the client.\n- Missing environment variable: configure it on the server or MCP host.\n- Tool approval declined: the Potion stops before that ingredient runs.\n`;
 
   zip.file('README.md', readme);
   if (client === 'vscode' || client === 'potiondex') {
@@ -114,7 +117,7 @@ Write-Host 'Cursor files installed. Reload Cursor and run the starter prompt in 
     zip.file('setup-cursor.bat', '@echo off\npowershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0setup-cursor.ps1"\npause\n');
   }
   if (client === 'potiondex') {
-    zip.file('RUNTIME.txt', `PotionDex Runtime\n\nThis package preserves the same .mcp.json, Agent, Prompt, and Skill files.\nOpen /private/linear-notion for the hosted OAuth prototype.\nThe runtime uses short-lived browser cookies and never persists user access tokens.\n`);
+    zip.file('RUNTIME.txt', `PotionDex brewing desk — ${recipe.title}\n\nThis package includes native-client .mcp.json, Agent, Prompt, and Skill files.\nOpen /private/linear-notion for the dedicated hosted API prototype; it does not interpret arbitrary MCP or Skill files.\nConnect your own accounts, choose your authorized Notion destination, and take a read-only peek at the actual issues. Explicitly approve that exact one-use snapshot within five minutes before brewing. Only reviewed issues can be imported.\nThe browser holds an opaque session cookie; provider tokens, destination, and preview remain in temporary server RAM and are cleared after execution, session clear, or expiry. Belt pinning stores only the public Potion ID. Clearing is not provider revocation or rollback.\n`);
   }
 
   const bytes = await zip.generateAsync({ type: 'arraybuffer' });
