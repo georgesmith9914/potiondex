@@ -34,6 +34,26 @@ Copy `.env.example` and configure only the GitHub publishing credentials on the 
 
 PotionDex never collects, stores, or proxies MCP OAuth credentials or user conversations.
 
+### Private Linear → Notion runtime
+
+The private prototype uses short-lived server-memory OAuth sessions. It does not persist user access or refresh tokens.
+
+Configure these Coolify environment variables after registering PotionDex OAuth applications:
+
+- `OAUTH_REDIRECT_BASE=https://potiondex.com`
+- `LINEAR_CLIENT_ID`
+- `LINEAR_CLIENT_SECRET`
+- `NOTION_CLIENT_ID`
+- `NOTION_CLIENT_SECRET`
+- `NOTION_PARENT_PAGE_ID`
+
+The redirect URI for a provider app must be:
+
+- Linear: `https://potiondex.com/api/private/oauth/callback?provider=linear`
+- Notion: `https://potiondex.com/api/private/oauth/callback?provider=notion`
+
+Restart the application after changing provider credentials. Sessions expire after 20 minutes and are cleared after a private sync or disconnect.
+
 ## Data
 
 - Pantry: `src/data/pantry.json`

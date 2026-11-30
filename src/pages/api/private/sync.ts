@@ -1,25 +1,20 @@
 import type { APIRoute } from 'astro';
-
-function getCookie(request: Request, name: string) {
-  const cookie = request.headers.get('cookie') ?? '';
-  const match = cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
-  if (!match) return undefined;
-  try { return decodeURIComponent(match.slice(name.length + 1)); } catch { return undefined; }
-}
+import { clearProviderTokens, getPrivateSession } from '../../../utils/private-session';
 
 export const POST: APIRoute = async ({ request }) => {
-  const linearToken = getCookie(request, 'pd_linear_token');
-  const notionToken = getCookie(request, 'pd_notion_token');
+  const session = getPrivateSession(request);
+  const linearToken = session?.providers.linear;
+  const notionToken = session?.providers.notion;
   if (!linearToken || !notionToken) {
     return new Response(JSON.stringify({
       error: 'Both services must be connected first',
       missing: [!linearToken ? 'linear' : null, !notionToken ? 'notion' : null].filter(Boolean),
-    }), { status: 401, headers: { 'Content-Type': 'application/json' } });
+    }), { status: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   }
 
   const parentPageId = import.meta.env.NOTION_PARENT_PAGE_ID;
   if (!parentPageId) {
-    return new Response(JSON.stringify({ error: 'Notion destination page is not configured' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify({ error: 'Notion destination page is not configured' }), { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   }
 
   let issueCount = 0;
@@ -30,13 +25,8 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     const linearResponse = await fetch('https://api.linear.app/graphql', {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${linearToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        query: `query SyncIssues { issues(first: 10, orderBy: createdAt) { nodes { id identifier title url updatedAt state { name } } } }`,
-      }),
+      headers: { 'Authorization': `Bearer ${linearToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: `query SyncIssues { issues(first: 10, orderBy: createdAt) { nodes { id identifier title url updatedAt state { name } } } }` }),
     });
     if (!linearResponse.ok) throw new Error(`Linear request failed: ${linearResponse.status}`);
     const linearData = await linearResponse.json() as {
@@ -76,9 +66,7 @@ export const POST: APIRoute = async ({ request }) => {
         },
         body: JSON.stringify({
           parent: { page_id: parentPageId },
-          properties: {
-            title: { title: [{ text: { content: title } }] },
-          },
+          properties: { title: { title: [{ text: { content: title } }] } },
           children: [
             { object: 'block', type: 'paragraph', paragraph: { rich_text: [{ type: 'text', text: { content: `Linear issue: ${issue.identifier}` } }] } },
             { object: 'block', type: 'paragraph', paragraph: { rich_text: [{ type: 'text', text: { content: `Status: ${issue.state?.name ?? 'Unknown'}` } }] } },
@@ -95,15 +83,16 @@ export const POST: APIRoute = async ({ request }) => {
       createdCount += 1;
     }
   } catch (error) {
+    clearProviderTokens(session.id);
     const message = error instanceof Error ? error.message : 'Private sync failed';
-    return new Response(JSON.stringify({ error: message }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify({ error: message }), { status: 502, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   }
 
+  clearProviderTokens(session.id);
   const response = new Response(JSON.stringify({ issueCount, createdCount, skippedCount, created }), {
     status: 200,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
-  response.headers.append('Set-Cookie', 'pd_linear_token=; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=0');
-  response.headers.append('Set-Cookie', 'pd_notion_token=; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=0');
+  response.headers.append('Set-Cookie', 'pd_private_session=; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=0');
   return response;
 };
