@@ -34,6 +34,39 @@ try {
   const anonymous = await browser.newPage();
   anonymous.setDefaultTimeout(15_000);
   anonymous.on('pageerror', (error) => errors.push(error.message));
+  await anonymous.route('https://analytics.potiondex.com/**', (route) => route.abort());
+  for (const width of [1440, 390, 320]) {
+    await anonymous.setViewportSize({ width, height: 900 });
+    const home = await anonymous.goto(base);
+    assert.match(home.headers()['cache-control'], /no-cache/);
+    const feature = anonymous.locator('#linear-notion-feature');
+    assert(await feature.isVisible());
+    assert.equal(await anonymous.locator('main > section').first().getAttribute('id'), 'linear-notion-feature');
+    assert.equal(await feature.locator('h2').textContent(), 'Linear → Notion');
+    assert(await anonymous.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Linear → Notion 🧺', exact: true }).isVisible());
+    const heading = await feature.locator('h2').boundingBox();
+    assert(heading.y < 900, `Linear → Notion heading must be discoverable without scrolling at ${width}px`);
+    const card = anonymous.locator('#potion-linear-notion-inbox');
+    assert.equal(await card.locator('h3').textContent(), 'Linear → Notion');
+    assert.match(await card.textContent(), /Loose Ends → Little Wins/);
+    assert(await anonymous.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await anonymous.getByRole('button', { name: 'Weekend Play', exact: true }).click();
+    assert(await card.isHidden());
+    assert(await feature.isVisible()); // Featured entry is never lost behind a gallery filter.
+    await anonymous.getByRole('button', { name: 'All rituals', exact: true }).click();
+    assert(await card.isVisible());
+    await anonymous.evaluate(() => window.scrollTo(0, 0));
+    if (width === 390) await anonymous.screenshot({ path: join(tmpdir(), 'potiondex-homepage-mobile.png'), fullPage: true });
+  }
+  await anonymous.locator('#linear-notion-feature').getByRole('link', { name: 'Preview my Linear issues →', exact: true }).click();
+  await anonymous.waitForURL(`${base}/private/linear-notion`);
+  const noScript = await browser.newContext({ javaScriptEnabled: false });
+  const staticHome = await noScript.newPage();
+  await staticHome.goto(base);
+  assert(await staticHome.locator('#linear-notion-feature').isVisible());
+  assert.equal(await staticHome.locator('#potion-linear-notion-inbox h3').textContent(), 'Linear → Notion');
+  await noScript.close();
+  console.log('PASS homepage: prominent Linear → Notion feature, mobile navigation, gallery heading, filters, no-JavaScript discovery, links, and cache revalidation');
   await anonymous.goto(`${base}/private/linear-notion`);
   console.log('Private page loaded');
   await anonymous.waitForFunction(() => document.querySelector('#linear-status')?.textContent !== 'Checking…');

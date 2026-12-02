@@ -2,9 +2,13 @@
 import '../styles/global.css';
 import { getCollection } from 'astro:content';
 
+// Revalidate homepage HTML so deployments and the daily spotlight do not stay stale.
+Astro.response.headers.set('Cache-Control', 'no-cache, must-revalidate');
+
 const pantryEntries = await getCollection('pantry');
 const pantry = pantryEntries[0]?.data ?? [];
 const recipes = (await getCollection('potions')).map(({ data }) => data);
+const linearNotion = recipes.find((recipe) => recipe.id === 'linear-notion-inbox');
 const pantryById = new Map(pantry.map((item) => [item.id, item]));
 const todayKey = new Date().toISOString().slice(0, 10);
 const daySeed = [...todayKey].reduce((total, character) => total + character.charCodeAt(0), 0);
@@ -23,13 +27,13 @@ const todaysBrewIngredients = todaysBrew?.ingredients.map(({ ingredient_id }) =>
   </head>
   <body class="min-h-screen bg-[#F6F0E4] text-[#2F4637]">
     <header class="mx-auto max-w-7xl px-5 pb-10 pt-6 sm:px-8">
-      <nav class="flex items-center justify-between border-b border-[#D8CDB9] pb-5">
+      <nav class="flex flex-wrap items-center justify-between gap-4 border-b border-[#D8CDB9] pb-5" aria-label="Main navigation">
         <a href="/" class="flex items-center gap-3 text-xl font-black tracking-tight">
           <span class="grid h-11 w-11 place-items-center rounded-2xl bg-[#C96D45] text-2xl shadow-[0_4px_0_#8D4B32]">⚗️</span>
           PotionDex
         </a>
-        <div class="flex items-center gap-2">
-          <a href="/private/linear-notion" class="hidden rounded-full border border-[#6F8167] px-3 py-2 text-xs font-black text-[#50634A] md:inline-flex">Evening tidy-up 🧺</a>
+        <div class="flex flex-wrap items-center gap-2">
+          {linearNotion && <a href="#linear-notion-feature" class="inline-flex rounded-full border border-[#6F8167] bg-[#E7EAD9] px-3 py-2 text-xs font-black text-[#50634A]">Linear → Notion 🧺</a>}
           <a href="https://github.com/sponsors/georgesmith9914" target="_blank" rel="noreferrer" class="hidden rounded-full border border-[#C96D45] px-3 py-2 text-xs font-black text-[#9B4C31] sm:inline-flex">💛 Sponsors</a>
           <a href="https://ko-fi.com/M1P22BJ8BB" target="_blank" rel="noreferrer" class="rounded-full bg-[#72A4F2] px-3 py-2 text-xs font-black text-white">☕ Ko-fi</a>
           <div class="hidden rounded-full border border-[#CDBFA7] bg-white/60 px-4 py-2 text-sm font-bold md:block">{recipes.length} potions · {pantry.length} ingredients</div>
@@ -46,6 +50,29 @@ const todaysBrewIngredients = todaysBrew?.ingredients.map(({ ingredient_id }) =>
     </header>
 
     <main class="mx-auto max-w-7xl px-5 pb-20 sm:px-8">
+      {linearNotion && (
+        <section id="linear-notion-feature" aria-labelledby="linear-notion-heading" class="mb-8 scroll-mt-6 rounded-[32px] border-2 border-[#8FA17F] bg-[#E7EAD9] p-6 shadow-[0_8px_0_rgba(98,83,61,0.10)] sm:p-8">
+          <div class="grid items-center gap-6 lg:grid-cols-[1fr_auto]">
+            <div>
+              <p class="text-xs font-black uppercase tracking-[0.16em] text-[#50634A]">Featured Potion · {linearNotion.time_anchor}</p>
+              <h2 id="linear-notion-heading" class="mt-3 text-4xl font-black tracking-tight sm:text-5xl">Linear → Notion</h2>
+              <p class="mt-2 text-xl font-black text-[#50634A]">{linearNotion.title}</p>
+              <p class="mt-3 max-w-2xl leading-7 text-[#50634A]">Give recent Linear issues a cozy Notion home. Choose your page, preview the actual issues, and approve before anything is created.</p>
+              <div class="mt-4 flex flex-wrap gap-2 text-xs font-bold" aria-label="Linear to Notion permissions">
+                <span class="rounded-full border border-[#A8B49C] bg-[#FFFDF7]/70 px-3 py-2">Reads Linear issues</span>
+                <span class="rounded-full border border-[#A8B49C] bg-[#FFFDF7]/70 px-3 py-2">Creates Notion child pages</span>
+                <span class="rounded-full border border-[#A8B49C] bg-[#FFFDF7]/70 px-3 py-2">No edits or deletes</span>
+              </div>
+            </div>
+            <div class="flex flex-col gap-3 lg:max-w-64">
+              <a href="/private/linear-notion" class="rounded-2xl bg-[#3F6047] px-5 py-3.5 text-center font-black text-white shadow-[0_4px_0_#263D2C]">Preview my Linear issues →</a>
+              <a href={`/recipes/${linearNotion.id}`} class="rounded-2xl border border-[#6F8167] bg-[#FFFDF7] px-5 py-3 text-center text-sm font-black text-[#50634A]">View Potion &amp; native setup</a>
+              <p class="text-center text-xs leading-5 text-[#50634A]">Connect your own accounts. Taking a peek creates no pages.</p>
+            </div>
+          </div>
+        </section>
+      )}
+
       {todaysBrew && (
         <section class="mb-8 overflow-hidden rounded-[32px] border border-[#CDBFA7] bg-[#FFFDF7] shadow-[0_8px_0_rgba(98,83,61,0.10)]">
           <div class="grid lg:grid-cols-[1fr_280px]">
@@ -74,7 +101,7 @@ const todaysBrewIngredients = todaysBrew?.ingredients.map(({ ingredient_id }) =>
 
       <section class="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
         {recipes.map((recipe, index) => (
-          <article class="potion-card group flex min-h-[320px] flex-col rounded-[28px] border border-[#D8CDB9] bg-[#FFFDF7] p-6 shadow-[0_7px_0_rgba(98,83,61,0.10)] transition-transform hover:-translate-y-1" data-anchor={recipe.time_anchor ?? 'Anytime'}>
+          <article id={`potion-${recipe.id}`} class="potion-card group flex min-h-[320px] flex-col rounded-[28px] border border-[#D8CDB9] bg-[#FFFDF7] p-6 shadow-[0_7px_0_rgba(98,83,61,0.10)] transition-transform hover:-translate-y-1" data-anchor={recipe.time_anchor ?? 'Anytime'}>
             <div class="mb-6 flex items-start justify-between">
               <div class="flex -space-x-2">
                 {recipe.ingredients.slice(0, 3).map(({ ingredient_id }) => {
@@ -85,7 +112,8 @@ const todaysBrewIngredients = todaysBrew?.ingredients.map(({ ingredient_id }) =>
               <span class="rounded-full bg-[#F0E3CB] px-3 py-1 text-xs font-black text-[#9B5C3E]">#{String(index + 1).padStart(2, '0')}</span>
             </div>
             <p class="mb-2 text-xs font-black uppercase tracking-[0.12em] text-[#7A806F]">{recipe.time_anchor ?? 'Anytime Potion'}</p>
-            <h3 class="text-2xl font-black leading-tight">{recipe.title}</h3>
+            <h3 class="text-2xl font-black leading-tight">{recipe.id === linearNotion?.id ? 'Linear → Notion' : recipe.title}</h3>
+            {recipe.id === linearNotion?.id && <p class="mt-2 text-sm font-black text-[#50634A]">{recipe.title}</p>}
             <p class="mt-3 flex-1 leading-7 text-[#687262]">{recipe.tagline}</p>
             <div class="mt-5 flex flex-wrap gap-2">
               {recipe.vibe_tags.map((tag) => <span class="rounded-full border border-[#D8CDB9] px-3 py-1.5 text-xs font-bold">{tag}</span>)}
