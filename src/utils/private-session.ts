@@ -101,6 +101,13 @@ export function createOAuthState(provider: PrivateProvider, sessionId: string, n
   return state;
 }
 
+export function getOAuthStateProvider(state: string, sessionId: string, now = Date.now()) {
+  purgeExpiredPrivateMemory(now);
+  const pending = getMemory().states.get(state);
+  if (!pending || pending.sessionId !== sessionId || pending.expiresAt <= now) return undefined;
+  return pending.provider;
+}
+
 export function consumeOAuthState(state: string, provider: PrivateProvider, sessionId: string, now = Date.now()) {
   purgeExpiredPrivateMemory(now);
   const memory = getMemory();

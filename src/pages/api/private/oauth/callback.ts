@@ -1,8 +1,8 @@
 import type { APIRoute } from 'astro';
-import { consumeOAuthState, getCookie, getPrivateSession, secureCookiePart, setProviderToken } from '../../../../utils/private-session';
+import { consumeOAuthState, getCookie, getOAuthStateProvider, getPrivateSession, secureCookiePart, setProviderToken } from '../../../../utils/private-session';
 
 export const GET: APIRoute = async ({ request, url }) => {
-  const provider = url.searchParams.get('provider');
+  const providerHint = url.searchParams.get('provider');
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const providerError = url.searchParams.get('error');
@@ -12,13 +12,17 @@ export const GET: APIRoute = async ({ request, url }) => {
   if (providerError) {
     return redirect('/private/linear-notion?error=Authorization%20was%20not%20completed');
   }
-  if (!provider || !['linear', 'notion'].includes(provider) || !code || !state) {
-    return new Response('Invalid OAuth callback', { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  if (!code || !state) {
+    const missing = [!code ? 'code' : null, !state ? 'state' : null].filter(Boolean).join(', ');
+    return new Response(`Invalid OAuth callback: missing ${missing}. Return to PotionDex and start a fresh connection.`, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
 
   const session = getPrivateSession(request);
   const stateCookie = getCookie(request, 'pd_oauth_state');
-  if (!session || !stateCookie || stateCookie !== state || !consumeOAuthState(state, provider as 'linear' | 'notion', session.id)) {
+  // Providers may return only code/state, dropping our redirect URI's query parameters.
+  // Resolve the provider exclusively from this browser session's server-held state.
+  const provider = session && stateCookie === state ? getOAuthStateProvider(state, session.id) : undefined;
+  if (!session || !provider || (providerHint !== null && providerHint !== provider) || !consumeOAuthState(state, provider, session.id)) {
     return new Response('OAuth state mismatch or expired session', { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
 
@@ -66,7 +70,7 @@ export const GET: APIRoute = async ({ request, url }) => {
   }
 
   if (!token) return new Response('OAuth provider returned no access token', { status: 502, headers: { 'Cache-Control': 'no-store' } });
-  if (!setProviderToken(session.id, provider as 'linear' | 'notion', token)) {
+  if (!setProviderToken(session.id, provider, token)) {
     return new Response('Session expired or busy. Reconnect after refreshing.', { status: 409, headers: { 'Cache-Control': 'no-store' } });
   }
 

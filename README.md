@@ -55,6 +55,10 @@ The redirect URI for a provider app must be:
 - Linear: `https://potiondex.com/api/private/oauth/callback?provider=linear`
 - Notion: `https://potiondex.com/api/private/oauth/callback?provider=notion`
 
+Keep these exact URIs registered: token exchange uses the same URI sent when authorization started. If the provider returns only `code` and `state` and drops the `provider` query parameter, the callback resolves the provider from the current browser session's unexpired server-held OAuth state. The matching state cookie and one-use state are still required; an explicitly conflicting provider is rejected. No credential changes are needed for this compatibility fix.
+
+If a callback fails, start a fresh connection from the brewing desk instead of refreshing or sharing the callback URL. Authorization codes and state values are sensitive and short-lived. A missing-code/state error names only the absent fields; an expired or mismatched state requires reconnecting in the same browser without a server restart. Multiple replicas still require sticky routing.
+
 Restart the application after changing provider credentials. Set `OAUTH_REDIRECT_BASE` at **build and runtime** if deploying to a domain other than potiondex.com: Astro's trusted-host allowlist is built from it, while OAuth and mutation checks read it at runtime. Keep Coolify's original Host / forwarded host and HTTPS protocol headers intact. CSRF protection remains enabled. Sessions expire after 20 minutes and are cleared after a private sync or disconnect.
 
 Each user follows this flow:

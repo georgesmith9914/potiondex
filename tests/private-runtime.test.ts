@@ -406,11 +406,102 @@ describe('OAuth session isolation', () => {
     requests.push(request('status', id));
   });
 
-  it('rejects a callback carrying another session’s state before token exchange', async () => {
+  it.each(['notion', 'linear'] as const)('completes %s OAuth when the provider query parameter is omitted', async (provider) => {
+    vi.stubEnv('OAUTH_REDIRECT_BASE', origin);
+    vi.stubEnv(`${provider.toUpperCase()}_CLIENT_ID`, 'test-client-id');
+    vi.stubEnv(`${provider.toUpperCase()}_CLIENT_SECRET`, 'test-client-secret');
+    const start = await startOAuth(context(request(`oauth/start?provider=${provider}`)));
+    const authorize = new URL(start.headers.get('location')!);
+    const state = authorize.searchParams.get('state')!;
+    const id = start.headers.get('set-cookie')!.match(/pd_private_session=([^;]+)/)![1];
+    requests.push(request('status', id));
+    const callbackRequest = request(`oauth/callback?code=test-code&state=${state}`, id);
+    callbackRequest.headers.set('cookie', `pd_private_session=${id}; pd_oauth_state=${state}`);
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe(provider === 'notion' ? 'https://api.notion.com/v1/oauth/token' : 'https://api.linear.app/oauth/token');
+      const body = provider === 'notion' ? JSON.parse(init.body as string) : Object.fromEntries(new URLSearchParams(init.body as string));
+      // Token exchange must use the exact original authorization redirect URI,
+      // not the provider-less callback URL returned by the authorization server.
+      expect(body.redirect_uri).toBe(authorize.searchParams.get('redirect_uri'));
+      expect(body.redirect_uri).toBe(`${origin}/api/private/oauth/callback?provider=${provider}`);
+      expect(body.code).toBe('test-code');
+      return json({ access_token: 'test-access-token' });
+    });
+    vi.stubGlobal('fetch', fetch);
+    const response = await callback(context(callbackRequest));
+    expect(response.status).toBe(302);
+    const destination = new URL(response.headers.get('location')!);
+    expect(destination.pathname).toBe('/private/linear-notion');
+    expect(destination.searchParams.get('connected')).toBe('1');
+    expect(destination.searchParams.get('provider')).toBe(provider);
+    expect(getPrivateSession(callbackRequest)?.providers[provider]).toBe('test-access-token');
+    expect(response.headers.get('set-cookie')).toContain('pd_oauth_state=;');
+    expect(response.headers.get('location')).not.toContain('test-access-token');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect((await callback(context(callbackRequest))).status).toBe(400);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves support for callbacks that include the correct provider hint', async () => {
+    const alice = user('alice');
+    const state = createOAuthState('notion', alice.id);
+    vi.stubEnv('NOTION_CLIENT_ID', 'test-client-id');
+    vi.stubEnv('NOTION_CLIENT_SECRET', 'test-client-secret');
+    const req = request(`oauth/callback?provider=notion&code=test-code&state=${state}`, alice.id);
+    req.headers.set('cookie', `pd_private_session=${alice.id}; pd_oauth_state=${state}`);
+    vi.stubGlobal('fetch', vi.fn(async () => json({ access_token: 'new-test-token' })));
+    expect((await callback(context(req))).status).toBe(302);
+    expect(alice.providers.notion).toBe('new-test-token');
+    expect(alice.providers.linear).toBe('linear-alice');
+  });
+
+  it.each(['linear', 'unknown', ''])('rejects a conflicting or invalid provider hint "%s" without consuming valid state', async (hint) => {
+    const alice = user('alice');
+    const state = createOAuthState('notion', alice.id);
+    const req = request(`oauth/callback?provider=${hint}&code=test-code&state=${state}`, alice.id);
+    req.headers.set('cookie', `pd_private_session=${alice.id}; pd_oauth_state=${state}`);
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    expect((await callback(context(req))).status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(consumeOAuthState(state, 'notion', alice.id)).toBe(true);
+  });
+
+  it.each(['missing-cookie', 'mismatched-cookie', 'expired-state', 'unknown-state', 'missing-session'] as const)('rejects provider-less callbacks with %s before token exchange', async (failure) => {
+    const alice = user('alice');
+    const state = failure === 'unknown-state' ? 'unknown-state' : createOAuthState('notion', alice.id, failure === 'expired-state' ? Date.now() - 11 * 60_000 : Date.now());
+    const req = request(`oauth/callback?code=test-code&state=${state}`, failure === 'missing-session' ? undefined : alice.id);
+    req.headers.set('cookie', `${failure === 'missing-session' ? '' : `pd_private_session=${alice.id}; `}${failure === 'missing-cookie' ? '' : `pd_oauth_state=${failure === 'mismatched-cookie' ? 'different-state' : state}`}`);
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await callback(context(req));
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain('OAuth state mismatch or expired session');
+    expect(fetch).not.toHaveBeenCalled();
+    expect(alice.providers.notion).toBe('notion-alice');
+  });
+
+  it.each([
+    ['state=test-state', 'code'],
+    ['code=test-code', 'state'],
+    ['', 'code, state'],
+  ])('explains missing callback fields without reflecting sensitive values: %s', async (query, missing) => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const response = await callback(context(request(`oauth/callback?${query}`)));
+    expect(response.status).toBe(400);
+    const text = await response.text();
+    expect(text).toContain(`missing ${missing}`);
+    expect(text).not.toContain('test-code');
+    expect(text).not.toContain('test-state');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['provider=notion&', ''])('rejects a callback carrying another session’s state before token exchange (%s)', async (providerQuery) => {
     const alice = user('alice');
     const bob = user('bob');
     const state = createOAuthState('notion', alice.id);
-    const req = request(`oauth/callback?provider=notion&code=code&state=${state}`, bob.id);
+    const req = request(`oauth/callback?${providerQuery}code=code&state=${state}`, bob.id);
     req.headers.set('cookie', `pd_private_session=${bob.id}; pd_oauth_state=${state}`);
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
