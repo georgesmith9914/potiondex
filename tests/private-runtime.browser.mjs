@@ -94,6 +94,31 @@ try {
   await anonymous.getByText('Bring your little wins home', { exact: true }).waitFor();
   console.log('PASS actual server: disconnected state, disabled run, clear session, private API guards');
 
+  const diagnosticContext = await browser.newContext();
+  const diagnosticPage = await diagnosticContext.newPage();
+  diagnosticPage.setDefaultTimeout(15_000);
+  diagnosticPage.on('pageerror', (error) => errors.push(error.message));
+  await diagnosticContext.route('**/api/private/status', (route) => route.fulfill({ json: {
+    connected: { linear: true, notion: false }, configured: { linear: true, notion: true }, destination: null, running: false,
+  } }));
+  for (const [error, statusCode, reference, detail] of [
+    ['oauth_invalid_client', '401', 'notion/invalid_client/HTTP-401', 'NOTION_CLIENT_ID and NOTION_CLIENT_SECRET'],
+    ['oauth_invalid_grant', '400', 'notion/invalid_grant/HTTP-400', 'expired, already been used, or been issued for a different redirect URI'],
+    ['Notion token exchange failed: 400', '400', 'notion/exchange_failed/HTTP-400', 'did not complete the secure sign-in exchange'],
+  ]) {
+    const params = new URLSearchParams({ error, provider: 'notion', status: statusCode });
+    await diagnosticPage.goto(`${base}/private/linear-notion?${params}`);
+    await diagnosticPage.waitForFunction(() => document.querySelector('#linear-status')?.textContent === 'Ready to brew');
+    assert.equal(await diagnosticPage.locator('#oauth-error-title').textContent(), 'Notion isn’t connected yet');
+    assert.equal(await diagnosticPage.locator('#oauth-error-reference').textContent(), reference);
+    assert((await diagnosticPage.locator('#oauth-error').textContent()).includes(detail));
+    assert.equal(await diagnosticPage.locator('#connect-linear').textContent(), 'Reconnect Linear');
+    assert.equal(await diagnosticPage.locator('#connect-notion').textContent(), 'Connect Notion');
+    assert(await diagnosticPage.locator('#preview-brew').isDisabled());
+  }
+  await diagnosticContext.close();
+  console.log('PASS OAuth diagnostics: rejected credentials/codes and legacy failures are visible while the existing Linear connection stays ready');
+
   // Provider APIs are mocked per independent browser context. API isolation itself is
   // tested separately in private-runtime.test.ts using real session handlers.
   const fixtures = [];

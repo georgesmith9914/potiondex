@@ -1,9 +1,12 @@
 ---
 import '../../styles/global.css';
 import potion from '../../data/potions/linear-notion-inbox.json';
+import { getOAuthErrorDetails } from '../../utils/private-oauth-errors';
 Astro.response.headers.set('Cache-Control', 'no-store');
 Astro.response.headers.set('Referrer-Policy', 'same-origin');
-const oauthError = Astro.url.searchParams.has('error');
+const oauthError = Astro.url.searchParams.has('error')
+  ? getOAuthErrorDetails(Astro.url.searchParams.get('error'), Astro.url.searchParams.get('provider'), Astro.url.searchParams.get('status'))
+  : null;
 ---
 
 <html lang="en">
@@ -39,7 +42,12 @@ const oauthError = Astro.url.searchParams.has('error');
 
       <div class="mt-8 grid items-start gap-6 lg:grid-cols-[1fr_260px]">
         <div class="min-w-0 space-y-5">
-          {oauthError && <p class="rounded-2xl border border-[#C96D45] bg-[#FFF1E6] p-4 text-sm leading-6" role="alert">That ingredient didn’t quite make it to the desk. Try connecting again below; no pages have been created by signing in.</p>}
+          {oauthError && <section id="oauth-error" class="rounded-2xl border border-[#C96D45] bg-[#FFF1E6] p-4 text-sm leading-6" role="alert" aria-labelledby="oauth-error-title">
+            <h2 id="oauth-error-title" class="font-black">{oauthError.title}</h2>
+            <p class="mt-2">{oauthError.detail}</p>
+            <p class="mt-2 text-xs font-bold">Diagnostic reference: <span id="oauth-error-reference">{oauthError.reference}</span></p>
+            <p class="mt-2 text-xs">No pages were created by signing in. Your other connection can stay on the desk.</p>
+          </section>}
           <noscript><p class="rounded-2xl border border-[#C96D45] p-5">This brewing desk needs JavaScript to connect your accounts and review issues. You can also equip this Potion in your own AI client from its card.</p></noscript>
 
           <section class="brew-step" aria-labelledby="ingredients-heading">

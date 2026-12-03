@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { consumeOAuthState, getCookie, getOAuthStateProvider, getPrivateSession, secureCookiePart, setProviderToken } from '../../../../utils/private-session';
+import { OAuthExchangeError, readOAuthToken } from '../../../../utils/private-oauth-errors';
 
 export const GET: APIRoute = async ({ request, url }) => {
   const providerHint = url.searchParams.get('provider');
@@ -33,7 +34,7 @@ export const GET: APIRoute = async ({ request, url }) => {
     if (provider === 'linear') {
       const clientId = process.env.LINEAR_CLIENT_ID;
       const clientSecret = process.env.LINEAR_CLIENT_SECRET;
-      if (!clientId || !clientSecret) throw new Error('Linear OAuth is not configured');
+      if (!clientId || !clientSecret) throw new OAuthExchangeError('not_configured');
       const response = await fetch('https://api.linear.app/oauth/token', {
         method: 'POST',
         signal: AbortSignal.timeout(15_000),
@@ -45,12 +46,11 @@ export const GET: APIRoute = async ({ request, url }) => {
           client_secret: clientSecret,
         }),
       });
-      if (!response.ok) throw new Error(`Linear token exchange failed: ${response.status}`);
-      token = (await response.json() as { access_token?: string }).access_token;
+      token = await readOAuthToken(response);
     } else {
       const clientId = process.env.NOTION_CLIENT_ID;
       const clientSecret = process.env.NOTION_CLIENT_SECRET;
-      if (!clientId || !clientSecret) throw new Error('Notion OAuth is not configured');
+      if (!clientId || !clientSecret) throw new OAuthExchangeError('not_configured');
       const response = await fetch('https://api.notion.com/v1/oauth/token', {
         method: 'POST',
         signal: AbortSignal.timeout(15_000),
@@ -61,12 +61,12 @@ export const GET: APIRoute = async ({ request, url }) => {
         },
         body: JSON.stringify({ grant_type: 'authorization_code', code, redirect_uri: redirectUri }),
       });
-      if (!response.ok) throw new Error(`Notion token exchange failed: ${response.status}`);
-      token = (await response.json() as { access_token?: string }).access_token;
+      token = await readOAuthToken(response);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'OAuth exchange failed';
-    return redirect(`/private/linear-notion?connected=0&provider=${provider}&error=${encodeURIComponent(message)}`);
+    const reason = error instanceof OAuthExchangeError ? error.reason : 'network_error';
+    const status = error instanceof OAuthExchangeError && error.status ? `&status=${error.status}` : '';
+    return redirect(`/private/linear-notion?connected=0&provider=${provider}&error=oauth_${reason}${status}`);
   }
 
   if (!token) return new Response('OAuth provider returned no access token', { status: 502, headers: { 'Cache-Control': 'no-store' } });

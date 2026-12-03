@@ -59,6 +59,8 @@ Keep these exact URIs registered: token exchange uses the same URI sent when aut
 
 If a callback fails, start a fresh connection from the brewing desk instead of refreshing or sharing the callback URL. Authorization codes and state values are sensitive and short-lived. A missing-code/state error names only the absent fields; an expired or mismatched state requires reconnecting in the same browser without a server restart. Multiple replicas still require sticky routing.
 
+The brewing desk shows an actionable OAuth failure and a safe diagnostic reference rather than a generic ingredient banner. For example, `notion/invalid_client/HTTP-401` means the operator should verify the matching OAuth client ID/secret in Coolify (not an internal Notion token); `notion/invalid_grant/HTTP-400` means a rejected code, which may be expired, reused, or tied to a different redirect URI. Only allowlisted protocol error codes and HTTP status are exposed—never raw provider response bodies or error descriptions. A failed Notion connection does not clear an existing Linear connection. Share only the diagnostic reference when reporting a failure.
+
 Restart the application after changing provider credentials. Set `OAUTH_REDIRECT_BASE` at **build and runtime** if deploying to a domain other than potiondex.com: Astro's trusted-host allowlist is built from it, while OAuth and mutation checks read it at runtime. Keep Coolify's original Host / forwarded host and HTTPS protocol headers intact. CSRF protection remains enabled. Sessions expire after 20 minutes and are cleared after a private sync or disconnect.
 
 Each user follows this flow:

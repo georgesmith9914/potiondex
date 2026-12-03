@@ -497,6 +497,48 @@ describe('OAuth session isolation', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [400, 'invalid_grant', 'oauth_invalid_grant'],
+    [400, 'invalid_client', 'oauth_invalid_client'],
+    [400, 'invalid_request', 'oauth_invalid_request'],
+    [401, 'unknown', 'oauth_invalid_client'],
+    [429, 'unknown', 'oauth_rate_limited'],
+  ])('returns actionable safe Notion errors and preserves Linear (HTTP %s, %s)', async (statusCode, error, expected) => {
+    const alice = user('alice');
+    delete alice.providers.notion;
+    const state = createOAuthState('notion', alice.id);
+    vi.stubEnv('NOTION_CLIENT_ID', 'test-client-id');
+    vi.stubEnv('NOTION_CLIENT_SECRET', 'test-client-secret');
+    const req = request(`oauth/callback?code=test-code&state=${state}`, alice.id);
+    req.headers.set('cookie', `pd_private_session=${alice.id}; pd_oauth_state=${state}`);
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error, error_description: 'private-provider-details', access_token: 'private-token' }, Number(statusCode))));
+    const response = await callback(context(req));
+    expect(response.status).toBe(302);
+    const location = response.headers.get('location')!;
+    const url = new URL(location);
+    expect(url.searchParams.get('error')).toBe(expected);
+    expect(url.searchParams.get('status')).toBe(String(statusCode));
+    expect(url.searchParams.get('provider')).toBe('notion');
+    expect(location).not.toContain('private-provider-details');
+    expect(location).not.toContain('private-token');
+    expect(location).not.toContain('test-code');
+    expect(alice.providers.notion).toBeUndefined();
+    expect(alice.providers.linear).toBe('linear-alice');
+  });
+
+  it('does not expose raw fetch exceptions on a failed Notion exchange', async () => {
+    const alice = user('alice');
+    const state = createOAuthState('notion', alice.id);
+    vi.stubEnv('NOTION_CLIENT_ID', 'test-client-id');
+    vi.stubEnv('NOTION_CLIENT_SECRET', 'test-client-secret');
+    const req = request(`oauth/callback?code=test-code&state=${state}`, alice.id);
+    req.headers.set('cookie', `pd_private_session=${alice.id}; pd_oauth_state=${state}`);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('private-network-details'); }));
+    const response = await callback(context(req));
+    expect(response.headers.get('location')).toContain('error=oauth_network_error');
+    expect(response.headers.get('location')).not.toContain('private-network-details');
+  });
+
   it.each(['provider=notion&', ''])('rejects a callback carrying another session’s state before token exchange (%s)', async (providerQuery) => {
     const alice = user('alice');
     const bob = user('bob');
