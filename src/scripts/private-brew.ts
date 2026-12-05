@@ -1,5 +1,5 @@
 import potion from '../data/potions/linear-notion-inbox.json';
-import type { BrewPlan } from '../utils/private-plan';
+import type { BrewPlan, NotionPageReference } from '../utils/private-plan';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const runButton = element<HTMLButtonElement>('run-sync');
@@ -15,6 +15,15 @@ const previewPanel = element('brew-preview');
 const issuesList = element('preview-issues');
 const result = element('sync-result');
 const clearButton = element<HTMLButtonElement>('disconnect-private');
+const resultPages = element('result-pages');
+type BrewResult = {
+  issueCount: number; createdCount: number; skippedCount: number;
+  created?: Array<{ id: string; title: string; url: string; notionPageId: string }>;
+  skipped?: Array<{ id: string; identifier: string; page: NotionPageReference }>;
+};
+class PrivateApiError extends Error {
+  constructor(message: string, public readonly result: Partial<BrewResult>) { super(message); }
+}
 type Destination = { id: string; title: string };
 type Status = { connected: { linear: boolean; notion: boolean }; configured: { linear: boolean; notion: boolean }; destination: Destination | null; running: boolean };
 let destination: Destination | null = null;
@@ -35,7 +44,7 @@ async function api<T>(path: string, body?: unknown): Promise<T> {
   const data = await response.json();
   if (!response.ok) {
     const counts = typeof data.createdCount === 'number' ? ` Confirmed: ${data.createdCount} created · ${data.skippedCount ?? 0} skipped. Unconfirmed writes may need checking. Nothing was rolled back.` : '';
-    throw new Error(`${data.error || 'The brew station is out of reach. Please try again.'}${counts}`);
+    throw new PrivateApiError(`${data.error || 'The brew station is out of reach. Please try again.'}${counts}`, data);
   }
   return data as T;
 }
@@ -63,6 +72,39 @@ function resetPlan(message = 'Take a fresh peek whenever you’re ready. Nothing
   updateControls();
 }
 
+function appendNotionLink(container: HTMLElement, id: string, label: string) {
+  if (!/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id)) return;
+  const link = document.createElement('a');
+  link.href = `https://www.notion.so/${id.replaceAll('-', '').toLowerCase()}`;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.className = 'mt-2 inline-block break-words text-sm font-black text-[#9B4C31] underline underline-offset-4';
+  link.textContent = label;
+  container.append(link);
+}
+
+function clearResultEvidence() {
+  resultPages.replaceChildren();
+  element('result-destination').replaceChildren();
+  element('result-page-evidence').classList.add('hidden');
+}
+
+function renderResultEvidence(data: Partial<BrewResult>, home: { id: string; title: string }) {
+  clearResultEvidence();
+  appendNotionLink(element('result-destination'), home.id, `Open destination: ${home.title}`);
+  for (const page of data.created ?? []) {
+    const item = document.createElement('li');
+    appendNotionLink(item, page.notionPageId, `Created: ${page.title}`);
+    resultPages.append(item);
+  }
+  for (const match of data.skipped ?? []) {
+    const item = document.createElement('li');
+    appendNotionLink(item, match.page.id, `${match.identifier} · Open matched page: ${match.page.title}`);
+    resultPages.append(item);
+  }
+  element('result-page-evidence').classList.remove('hidden');
+}
+
 function renderPlan(snapshot: BrewPlan) {
   plan = snapshot;
   confirmation.checked = false;
@@ -77,14 +119,15 @@ function renderPlan(snapshot: BrewPlan) {
     item.className = 'rounded-xl border border-[#D8CDB9] bg-white p-4';
     const label = document.createElement('p');
     label.className = 'text-xs font-black text-[#9B4C31]';
-    label.textContent = `${issue.identifier} · ${issue.action === 'create' ? 'Create a page' : 'Skip · already tucked away'}`;
+    label.textContent = `${issue.identifier} · ${issue.action === 'create' ? 'Create a page' : 'Skip · matched existing page'}`;
     const title = document.createElement('p');
     title.className = 'mt-1 break-words text-sm font-bold';
     title.textContent = issue.title;
     const detail = document.createElement('p');
     detail.className = 'mt-1 break-words text-xs leading-5 text-[#61705F]';
-    detail.textContent = `Status: ${issue.status}. ${issue.action === 'create' ? 'The page will include this title, status, and a link back to Linear.' : 'An existing import was found in this destination; it will not be edited.'}`;
+    detail.textContent = `Status: ${issue.status}. ${issue.action === 'create' ? 'The page will include this title, status, and a link back to Linear.' : 'An active child page in this destination contains this issue’s exact import marker. Open the match below to verify it; it will not be edited.'}`;
     item.append(label, title, detail);
+    if (issue.existingPage) appendNotionLink(item, issue.existingPage.id, `Open matched page: ${issue.existingPage.title}`);
     issuesList.append(item);
   }
   element('approval-label').textContent = creates
@@ -199,6 +242,7 @@ previewButton.addEventListener('click', async () => {
   const destinationId = destination.id;
   busy = true;
   result.classList.add('hidden');
+  clearResultEvidence();
   resetPlan('Gathering recent issues and checking their Notion home. No pages are being created…');
   previewButton.textContent = 'Taking a peek…';
   try {
@@ -216,17 +260,19 @@ runButton.addEventListener('click', async () => {
   const approved = plan;
   const version = ++revision;
   busy = true;
+  clearResultEvidence();
   resetPlan('Brewing only your approved list. No extra issues will be added…');
   runButton.textContent = 'Tucking your loose ends away…';
   result.classList.remove('hidden');
   element('result-title').textContent = 'A little tidying, underway';
   element('result-detail').textContent = 'Checking the destination once more, then creating only approved new pages.';
   try {
-    const data = await api<{ issueCount: number; createdCount: number; skippedCount: number }>('sync', { destinationId: approved.destination.id, previewId: approved.id });
+    const data = await api<BrewResult>('sync', { destinationId: approved.destination.id, previewId: approved.id });
     if (version !== revision) return;
     element('result-mark').textContent = '✦';
-    element('result-title').textContent = data.createdCount ? 'Your loose ends have landed.' : data.issueCount ? 'Already tucked away. A little breathing room.' : 'No loose ends in this batch.';
+    element('result-title').textContent = data.createdCount ? 'Your loose ends have landed.' : data.issueCount ? 'No new pages: existing imports matched.' : 'No loose ends in this batch.';
     element('result-detail').textContent = `${data.createdCount} ${data.createdCount === 1 ? 'page' : 'pages'} created · ${data.skippedCount} already tucked away · ${data.issueCount} ${data.issueCount === 1 ? 'issue' : 'issues'} reviewed. Temporary server access cleared. You don’t have to finish everything to call it a day.`;
+    renderResultEvidence(data, approved.destination);
     result.focus();
     await refreshStatus();
   } catch (error) {
@@ -234,6 +280,7 @@ runButton.addEventListener('click', async () => {
     element('result-mark').textContent = '☕';
     element('result-title').textContent = 'A little pause in the potion.';
     element('result-detail').textContent = message(error);
+    if (error instanceof PrivateApiError) renderResultEvidence(error.result, approved.destination);
     result.focus();
     await refreshStatus();
   }
@@ -244,6 +291,7 @@ clearButton.addEventListener('click', async () => {
   busy = true;
   resetPlan('Clearing the desk…');
   result.classList.add('hidden');
+  clearResultEvidence();
   element('result-detail').textContent = '';
   clearButton.disabled = true;
   try {
@@ -280,7 +328,7 @@ pinButton.addEventListener('click', () => {
   } catch { element('belt-note').textContent = 'Couldn’t save the shortcut here. Brewing still works without it.'; }
 });
 window.addEventListener('storage', (event) => { if (event.key === 'potiondex-belt') renderPin(); });
-window.addEventListener('pagehide', () => { ++revision; resetPlan(); element('result-detail').textContent = ''; });
+window.addEventListener('pagehide', () => { ++revision; resetPlan(); clearResultEvidence(); element('result-detail').textContent = ''; });
 window.addEventListener('pageshow', (event) => { if (event.persisted) void refreshStatus(); });
 renderPin();
 void refreshStatus();

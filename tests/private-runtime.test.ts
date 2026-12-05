@@ -39,6 +39,8 @@ function page(id: string, title: string) {
   return { object: 'page', id, properties: { title: { type: 'title', title: [{ plain_text: title }] } } };
 }
 const json = (value: unknown, statusCode = 200) => new Response(JSON.stringify(value), { status: statusCode });
+const childPage = (id: string, parent: string, title = 'Imported issue') => ({ ...page(id, title), parent: { type: 'page_id', page_id: parent } });
+const marker = (id: string) => ({ type: 'paragraph', paragraph: { rich_text: [{ plain_text: `PotionDex Linear ID: ${id}` }] } });
 const issue = (id = 'stable-id'): BrewIssue => ({ id, identifier: 'ABC-1', title: 'Reviewed issue', url: 'https://linear.app/issue', status: 'In progress', action: 'create' });
 // Execution-only tests start from a server-reviewed snapshot; preview gets its own tests below.
 function approve(session: PrivateSession, issues = [issue()]) {
@@ -151,13 +153,13 @@ describe('destination-scoped execution', () => {
       expect((init.headers as Record<string, string>).Authorization).toBe('Bearer notion-alice');
       if (url.endsWith('/search')) {
         // Same identifier in another destination must not suppress the write.
-        return json({ results: [{ id: pageB, parent: { page_id: pageB } }], has_more: false, next_cursor: null });
+        return json({ results: [childPage(pageB, pageB)], has_more: false, next_cursor: null });
       }
       if (url.endsWith('/pages')) {
         writes++;
         expect(body.parent.page_id).toBe(pageA);
         expect(body.children[0].paragraph.rich_text[0].text.content).toBe('PotionDex Linear ID: stable-issue-id');
-        return json({ id: 'created-page', url: 'https://notion.so/created' });
+        return json(childPage(pageB, pageA, '[ABC-1] An issue'));
       }
       throw new Error(`Unexpected API request: ${url}`);
     }));
@@ -202,17 +204,36 @@ describe('destination-scoped execution', () => {
       if (url.includes('linear.app')) return json({ data: { issues: { nodes: [{ id: 'stable-id', identifier: 'ABC-1', title: 'Renamed issue', url: 'https://linear.app/issue' }] } } });
       if (url.endsWith('/search')) {
         searches++;
-        if (searches === 1) return json({ results: [{ id: pageB, parent: { page_id: pageB } }], has_more: true, next_cursor: 'cursor-2' });
+        if (searches === 1) return json({ results: [childPage(pageB, pageB)], has_more: true, next_cursor: 'cursor-2' });
         expect(JSON.parse(init.body as string).start_cursor).toBe('cursor-2');
-        return json({ results: [{ id: pageB, parent: { page_id: pageA } }], has_more: false, next_cursor: null });
+        return json({ results: [childPage(pageB, pageA)], has_more: false, next_cursor: null });
       }
-      if (url.includes('/children')) return json({ results: [{ paragraph: { rich_text: [{ plain_text: 'PotionDex Linear ID: stable-id' }] } }] });
+      if (url.endsWith(`/pages/${pageB}`)) return json(childPage(pageB, pageA));
+      if (url.includes('/children')) return json({ results: [marker('stable-id')] });
       throw new Error('Must not create a duplicate');
     }));
     const response = await sync(context(request('sync', alice.id, approve(alice))));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ skippedCount: 1, createdCount: 0 });
     expect(searches).toBe(2);
+  });
+
+  it('requires a new preview instead of blindly skipping or creating when a reviewed match disappeared', async () => {
+    const alice = user('alice');
+    alice.notionDestination = { id: pageA, title: 'Alice inbox' };
+    const body = approve(alice, [{ ...issue(), action: 'skip' }]);
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith(`/pages/${pageA}`)) return json(page(pageA, 'Alice inbox'));
+      if (url.endsWith('/search')) return json({ results: [], has_more: false });
+      throw new Error('No writes are approved for this disappeared match');
+    });
+    vi.stubGlobal('fetch', fetch);
+    const response = await sync(context(request('sync', alice.id, body)));
+    expect(response.status).toBe(502);
+    const data = await response.json();
+    expect(data).toMatchObject({ createdCount: 0, skippedCount: 0 });
+    expect(data.error).toContain('previously matched Notion page');
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/pages'))).toBe(false);
   });
 
   it('reports partial completion without leaking provider error bodies', async () => {
@@ -223,7 +244,7 @@ describe('destination-scoped execution', () => {
       if (url.endsWith(`/pages/${pageA}`)) return json(page(pageA, 'Alice inbox'));
       if (url.includes('linear.app')) return json({ data: { issues: { nodes: [1, 2].map((id) => ({ id: `issue-${id}`, identifier: `ABC-${id}`, title: 'Issue', url: 'https://linear.app/issue' })) } } });
       if (url.endsWith('/search')) return json({ results: [], has_more: false, next_cursor: null });
-      if (url.endsWith('/pages')) return ++writes === 1 ? json({ id: pageB }) : json({ secret: 'private-provider-details' }, 403);
+      if (url.endsWith('/pages')) return ++writes === 1 ? json(childPage(pageB, pageA)) : json({ secret: 'private-provider-details' }, 403);
       throw new Error('Unexpected API request');
     }));
     const response = await sync(context(request('sync', alice.id, approve(alice, [issue('issue-1'), { ...issue('issue-2'), identifier: 'ABC-2' }]))));
@@ -252,9 +273,10 @@ describe('read-only, destination-bound brew previews', () => {
       expect((init.headers as Record<string, string>).Authorization).toBe('Bearer notion-alice');
       if (url.endsWith('/search')) {
         const query = JSON.parse(init.body as string).query;
-        return json({ results: query === 'ABC-2' ? [{ id: pageB, parent: { page_id: pageA } }] : [], has_more: false });
+        return json({ results: query === 'ABC-2' ? [childPage(pageB, pageA)] : [], has_more: false });
       }
-      if (url.includes('/children')) return json({ results: [{ paragraph: { rich_text: [{ plain_text: 'PotionDex Linear ID: imported' }] } }] });
+      if (url.endsWith(`/pages/${pageB}`)) return json(childPage(pageB, pageA));
+      if (url.includes('/children')) return json({ results: [marker('imported')] });
       throw new Error('Preview must not create pages');
     });
     vi.stubGlobal('fetch', fetch);
@@ -264,6 +286,7 @@ describe('read-only, destination-bound brew previews', () => {
     const { plan } = await response.json();
     expect(plan.destination).toEqual({ id: pageA, title: 'Weekly notes' });
     expect(plan.issues).toMatchObject([{ id: 'fresh', title: 'Reviewed issue', status: 'In progress', action: 'create' }, { id: 'imported', status: 'Done', action: 'skip' }]);
+    expect(plan.issues[1].existingPage).toEqual({ id: pageB, title: 'Imported issue', url: `https://www.notion.so/${pageB.replaceAll('-', '')}` });
     expect(plan.expiresAt).toBeLessThanOrEqual(Date.now() + 300_000);
     expect(alice.brewPlan?.id).toBe(plan.id);
     expect(bob.brewPlan).toBeUndefined();
@@ -321,14 +344,21 @@ describe('read-only, destination-bound brew previews', () => {
     const approval = approve(alice, [issue('approved'), { ...issue('already-there'), identifier: 'ABC-2', action: 'skip' }]);
     const fetch = vi.fn(async (url: string) => {
       if (url.endsWith(`/pages/${pageA}`)) return json(page(pageA, 'Alice inbox'));
-      if (url.endsWith('/search')) return json({ results: [{ id: pageB, parent: { page_id: pageA } }], has_more: false });
-      if (url.includes('/children')) return json({ results: [{ paragraph: { rich_text: [{ plain_text: 'PotionDex Linear ID: approved' }] } }] });
+      if (url.endsWith('/search')) return json({ results: [childPage(pageB, pageA)], has_more: false });
+      if (url.endsWith(`/pages/${pageB}`)) return json(childPage(pageB, pageA));
+      if (url.includes('/children')) return json({ results: [marker('approved'), marker('already-there')] });
       throw new Error('No extra Linear reads or unapproved Notion writes');
     });
     vi.stubGlobal('fetch', fetch);
     const response = await sync(context(request('sync', alice.id, approval)));
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ issueCount: 2, skippedCount: 2, createdCount: 0 });
+    expect(await response.json()).toMatchObject({
+      issueCount: 2, skippedCount: 2, createdCount: 0,
+      skipped: [
+        { id: 'approved', identifier: 'ABC-1', page: { id: pageB, title: 'Imported issue', url: `https://www.notion.so/${pageB.replaceAll('-', '')}` } },
+        { id: 'already-there', identifier: 'ABC-2', page: { id: pageB } },
+      ],
+    });
     expect(fetch.mock.calls.some(([url]) => url.includes('linear.app') || url.endsWith('/pages'))).toBe(false);
     expect(alice.brewPlan).toBeUndefined();
   });

@@ -1,4 +1,6 @@
 // Safe response contract shared with the browser. No provider credentials here.
+export type NotionPageReference = { id: string; title: string; url: string };
+
 export type BrewIssue = {
   id: string;
   identifier: string;
@@ -6,6 +8,7 @@ export type BrewIssue = {
   url: string;
   status: string;
   action: 'create' | 'skip';
+  existingPage?: NotionPageReference;
 };
 
 export type BrewPlan = {

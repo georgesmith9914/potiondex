@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { clearProviderTokens, getPrivateSession } from '../../../utils/private-session';
 import { isPrivateMutation, privateJson } from '../../../utils/private-http';
 import { verifyNotionDestination } from '../../../utils/private-notion';
-import { alreadyImported, assertBrewSession, claimBrew, createIssuePage } from '../../../utils/private-linear-notion';
+import { BrewReviewChangedError, alreadyImported, assertBrewSession, claimBrew, createIssuePage } from '../../../utils/private-linear-notion';
+import type { NotionPageReference } from '../../../utils/private-plan';
 
 export const POST: APIRoute = async ({ request }) => {
   if (!isPrivateMutation(request)) return privateJson({ error: 'Untrusted request origin.' }, 403);
@@ -41,33 +42,38 @@ export const POST: APIRoute = async ({ request }) => {
   const issueCount = plan.issues.length;
   let createdCount = 0;
   let skippedCount = 0;
-  const created: Array<{ id: string; title: string; url: string }> = [];
+  const created: Array<{ id: string; title: string; url: string; notionPageId: string }> = [];
+  const skipped: Array<{ id: string; identifier: string; page: NotionPageReference }> = [];
 
   try {
     await verifyNotionDestination(notionToken, parentPageId);
     for (const issue of plan.issues) {
       assertBrewSession(request, session);
       const title = `[${issue.identifier}] ${issue.title}`;
-      if (issue.action === 'skip' || await alreadyImported(notionToken, parentPageId, issue, () => assertBrewSession(request, session))) {
+      const duplicate = await alreadyImported(notionToken, parentPageId, issue, () => assertBrewSession(request, session));
+      if (duplicate) {
         skippedCount += 1;
+        skipped.push({ id: issue.id, identifier: issue.identifier, page: duplicate });
         continue;
       }
+      // A previewed Skip is not permission to create a replacement if its match disappeared.
+      if (issue.action === 'skip') throw new BrewReviewChangedError();
 
       assertBrewSession(request, session);
       const page = await createIssuePage(notionToken, parentPageId, issue);
-      created.push({ id: issue.id, title, url: page.url ?? '' });
+      created.push({ id: issue.id, title, url: page.url, notionPageId: page.id });
       createdCount += 1;
     }
   } catch (error) {
     clearProviderTokens(session.id);
-    const message = 'Your brew stopped before it finished. Check Notion before reconnecting and taking a fresh peek. Temporary server access has been cleared.';
-    return privateJson({ error: message, issueCount, createdCount, skippedCount, partial: createdCount > 0 }, 502);
+    const message = error instanceof BrewReviewChangedError ? `${error.message} Temporary server access has been cleared.` : 'Your brew stopped before it finished. Check Notion before reconnecting and taking a fresh peek. Temporary server access has been cleared.';
+    return privateJson({ error: message, issueCount, createdCount, skippedCount, created, skipped, partial: createdCount > 0 }, 502);
   } finally {
     release();
   }
 
   clearProviderTokens(session.id);
-  const response = new Response(JSON.stringify({ issueCount, createdCount, skippedCount, created }), {
+  const response = new Response(JSON.stringify({ issueCount, createdCount, skippedCount, created, skipped, destination: plan.destination }), {
     status: 200,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });

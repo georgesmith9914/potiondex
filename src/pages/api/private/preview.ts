@@ -24,7 +24,7 @@ export const POST: APIRoute = async ({ request }) => {
     const plan: BrewPlan = { id: crypto.randomUUID(), destination, expiresAt: Math.min(session.expiresAt, Date.now() + 5 * 60_000), issues: [] };
     for (const issue of issues) {
       const duplicate = await alreadyImported(session.providers.notion, destinationId, issue, () => assertBrewSession(request, session));
-      plan.issues.push({ ...issue, action: duplicate ? 'skip' : 'create' });
+      plan.issues.push({ ...issue, action: duplicate ? 'skip' : 'create', ...(duplicate ? { existingPage: duplicate } : {}) });
     }
     assertBrewSession(request, session);
     session.brewPlan = plan;

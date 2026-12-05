@@ -122,7 +122,7 @@ try {
   // Provider APIs are mocked per independent browser context. API isolation itself is
   // tested separately in private-runtime.test.ts using real session handlers.
   const fixtures = [];
-  for (const name of ['Alice', 'Bob']) {
+  for (const name of ['Alice', 'Bob', 'Casey']) {
     const context = await browser.newContext();
     context.setDefaultTimeout(15_000);
     const id = name === 'Alice' ? 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa' : 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
@@ -147,7 +147,7 @@ try {
         previewCount++;
         data = { plan: { id: `${name}-preview-${previewCount}`, expiresAt: (await req.frame().evaluate(() => Date.now())) + 300_000, destination, issues: mode === 'empty' ? [] : [
           { id: 'fresh-issue', identifier: 'ABC-1', title: `${name} <draft> task`, url: 'https://linear.app/issue/1', status: 'In progress', action: 'create' },
-          { id: 'old-issue', identifier: 'ABC-2', title: 'Already imported issue', url: 'https://linear.app/issue/2', status: 'Done', action: 'skip' },
+          { id: 'old-issue', identifier: 'ABC-2', title: 'Already imported issue', url: 'https://linear.app/issue/2', status: 'Done', action: 'skip', existingPage: { id: 'cccccccc-cccc-4ccc-cccc-cccccccccccc', title: `${name} existing ABC-2`, url: 'https://www.notion.so/cccccccccccc4ccccccccccccccccccc' } },
         ] } };
       } else if (path.endsWith('/sync')) {
         assert.equal(req.postDataJSON().destinationId, id);
@@ -155,7 +155,15 @@ try {
         runCount++;
         connected = false;
         destination = null;
-        data = mode === 'empty' ? { issueCount: 0, createdCount: 0, skippedCount: 0 } : { issueCount: 2, createdCount: 1, skippedCount: 1 };
+        data = mode === 'empty' ? { issueCount: 0, createdCount: 0, skippedCount: 0 } : {
+          issueCount: 2, createdCount: 1, skippedCount: 1,
+          created: [{ id: 'fresh-issue', title: `${name} <draft> task`, notionPageId: 'dddddddd-dddd-4ddd-dddd-dddddddddddd', url: 'https://www.notion.so/dddddddddddd4ddddddddddddddddddd' }],
+          skipped: [{ id: 'old-issue', identifier: 'ABC-2', page: { id: 'cccccccc-cccc-4ccc-cccc-cccccccccccc', title: `${name} existing ABC-2`, url: 'https://www.notion.so/cccccccccccc4ccccccccccccccccccc' } }],
+        };
+        if (mode === 'partial') {
+          await route.fulfill({ status: 502, json: { ...data, error: 'The brew stopped. Check Notion before reconnecting.', skippedCount: 0, skipped: [], partial: true } });
+          return;
+        }
       } else if (path.endsWith('/disconnect')) {
         connected = false;
         destination = null;
@@ -179,6 +187,9 @@ try {
     assert.equal(await page.locator('#preview-issues li').count(), 2);
     assert.equal(await page.locator('#preview-issues draft').count(), 0);
     assert.match(await page.locator('#preview-summary').textContent(), /1 to create · 1 already tucked away/);
+    const matchLink = page.locator('#preview-issues').getByRole('link', { name: `Open matched page: ${name} existing ABC-2`, exact: true });
+    assert(await matchLink.isVisible());
+    assert.equal(await matchLink.getAttribute('href'), 'https://www.notion.so/cccccccccccc4ccccccccccccccccccc');
     assert(await page.locator('#run-sync').isDisabled());
     await page.locator('#confirm-sync').check();
     assert(await page.locator('#run-sync').isEnabled());
@@ -193,10 +204,25 @@ try {
   await fixtures[0].page.locator('#run-sync').click();
   await fixtures[0].page.getByText('Your loose ends have landed.', { exact: true }).waitFor();
   assert.match(await fixtures[0].page.locator('#result-detail').textContent(), /1 page created · 1 already tucked away · 2 issues reviewed/);
+  assert.equal(await fixtures[0].page.locator('#result-page-evidence a').count(), 3);
+  assert(await fixtures[0].page.locator('#result-pages').getByRole('link', { name: 'ABC-2 · Open matched page: Alice existing ABC-2', exact: true }).isVisible());
+  await fixtures[0].page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  assert.equal(await fixtures[0].page.locator('#result-page-evidence a').count(), 0);
   assert.equal(fixtures[0].getRuns(), 1);
   assert.equal(fixtures[1].getRuns(), 0);
   assert(await fixtures[1].page.locator('#run-sync').isEnabled());
   assert.match(await fixtures[1].page.locator('#destination-status').textContent(), /Bob inbox/);
+  fixtures[2].setMode('partial');
+  const casey = fixtures[2].page;
+  await casey.locator('#run-sync').click();
+  await casey.getByRole('heading', { name: 'A little pause in the potion.', exact: true }).waitFor();
+  await casey.waitForFunction(() => document.querySelector('#result-pages')?.children.length === 1);
+  assert.match(await casey.locator('#result-detail').textContent(), /Confirmed: 1 created · 0 skipped/);
+  assert(await casey.locator('#result-pages').getByRole('link', { name: 'Created: Casey <draft> task', exact: true }).isVisible());
+  assert.equal(await casey.locator('#result-page-evidence a').count(), 2);
+  await casey.locator('#disconnect-private').click();
+  await casey.getByRole('button', { name: 'Session cleared', exact: true }).waitFor();
+  assert.equal(await casey.locator('#result-page-evidence a').count(), 0);
   // A refresh of the snapshot, a destination change, and expiry all require renewed consent.
   const bob = fixtures[1].page;
   await bob.locator('#preview-brew').click();
@@ -229,6 +255,7 @@ try {
   await bob.locator('#preview-brew').click();
   await bob.getByText(/No loose ends in this batch\. Linear returned no recent issues/).waitFor();
   assert.equal(await bob.locator('#preview-issues li').count(), 0);
+  assert.equal(await bob.locator('#result-page-evidence a').count(), 0);
   await bob.locator('#confirm-sync').check();
   assert.equal(await bob.locator('#run-sync').textContent(), 'Finish this tidy-up · no new pages');
   await bob.screenshot({ path: join(tmpdir(), 'potiondex-brew-mobile.png'), fullPage: true });
@@ -238,6 +265,7 @@ try {
   await bob.locator('#disconnect-private').click();
   await bob.getByRole('button', { name: 'Session cleared', exact: true }).waitFor();
   assert.equal(await bob.locator('#preview-issues li').count(), 0);
+  assert.equal(await bob.locator('#result-page-evidence a').count(), 0);
   assert.deepEqual(errors, []);
   console.log('PASS mocked-provider browser flow: isolated accounts, real preview states, exact approval, safe text, expiry, consent invalidation, private-data-free Belt, mobile layout, and cleanup');
 } finally {
