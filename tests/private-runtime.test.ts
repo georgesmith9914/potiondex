@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearPrivateSession, consumeOAuthState, createOAuthState, getOrCreatePrivateSession, getPrivateSession, setProviderToken } from '../src/utils/private-session';
+import { clearPrivateSession, consumeOAuthState, createOAuthState, getOrCreatePrivateSession, getPrivateSession, renewPrivateSession, setProviderToken } from '../src/utils/private-session';
 import { GET as listPages, POST as selectPage } from '../src/pages/api/private/destinations';
 import { GET as status } from '../src/pages/api/private/status';
 import { POST as sync } from '../src/pages/api/private/sync';
@@ -138,10 +138,13 @@ describe('destination-scoped execution', () => {
     expect((await sync(context(request('sync', alice.id, { destinationId: pageA }, 'https://evil.test')))).status).toBe(403);
   });
 
-  it('writes only to the session destination and clears only that user after success', async () => {
+  it('keeps connections and destination for another brew without replaying approval or duplicating writes', async () => {
+    vi.stubEnv('OAUTH_REDIRECT_BASE', origin);
     const alice = user('alice');
     const bob = user('bob');
     alice.notionDestination = { id: pageA, title: 'Alice inbox' };
+    alice.expiresAt = Date.now() + 60_000;
+    const oldExpiry = alice.expiresAt;
     let writes = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
       const body = init.body ? JSON.parse(init.body as string) : null;
@@ -153,8 +156,10 @@ describe('destination-scoped execution', () => {
       expect((init.headers as Record<string, string>).Authorization).toBe('Bearer notion-alice');
       if (url.endsWith('/search')) {
         // Same identifier in another destination must not suppress the write.
-        return json({ results: [childPage(pageB, pageB)], has_more: false, next_cursor: null });
+        return json({ results: [childPage(pageB, writes ? pageA : pageB)], has_more: false, next_cursor: null });
       }
+      if (url.endsWith(`/pages/${pageB}`)) return json(childPage(pageB, pageA));
+      if (url.includes('/children')) return json({ results: [marker('stable-issue-id')] });
       if (url.endsWith('/pages')) {
         writes++;
         expect(body.parent.page_id).toBe(pageA);
@@ -168,14 +173,24 @@ describe('destination-scoped execution', () => {
     const { plan } = await peek.json();
     const response = await sync(context(request('sync', alice.id, { destinationId: pageA, previewId: plan.id })));
     expect(response.status).toBe(200);
-    expect((await response.json()).createdCount).toBe(1);
+    expect(await response.json()).toMatchObject({ createdCount: 1, connectionsRetained: true, sessionExpiresAt: alice.expiresAt });
     expect(writes).toBe(1);
-    expect(getPrivateSession(request('status', alice.id))).toBeUndefined();
+    expect(getPrivateSession(request('status', alice.id))).toBe(alice);
+    expect(alice.expiresAt).toBeGreaterThan(oldExpiry);
+    expect(alice.brewPlan).toBeUndefined();
+    expect(response.headers.get('set-cookie')).toContain(`pd_private_session=${alice.id}; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=1200; Secure`);
     expect(getPrivateSession(request('status', bob.id))).toBe(bob);
-    expect((await sync(context(request('sync', alice.id, { destinationId: pageA, previewId: plan.id })))).status).toBe(401);
+    expect((await sync(context(request('sync', alice.id, { destinationId: pageA, previewId: plan.id })))).status).toBe(409);
+    const again = await preview(context(request('preview', alice.id, { destinationId: pageA })));
+    expect(again.status).toBe(200);
+    const fresh = (await again.json()).plan;
+    expect(fresh.id).not.toBe(plan.id);
+    const second = await sync(context(request('sync', alice.id, { destinationId: pageA, previewId: fresh.id })));
+    expect(await second.json()).toMatchObject({ createdCount: 0, skippedCount: 1, connectionsRetained: true });
+    expect(writes).toBe(1);
   });
 
-  it('revalidates access before reading or writing and clears tokens on failure', async () => {
+  it('revalidates access before reading or writing and retains connections but consumes approval on failure', async () => {
     const alice = user('alice');
     alice.notionDestination = { id: pageA, title: 'Alice inbox' };
     const fetch = vi.fn(async () => json({ secret: 'private-provider-details' }, 403));
@@ -184,7 +199,9 @@ describe('destination-scoped execution', () => {
     expect(response.status).toBe(502);
     expect(await response.text()).not.toContain('private-provider-details');
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(getPrivateSession(request('status', alice.id))).toBeUndefined();
+    expect(getPrivateSession(request('status', alice.id))).toBe(alice);
+    expect(alice.brewPlan).toBeUndefined();
+    expect(alice.running).toBe(false);
   });
 
   it('rejects concurrent syncs and destination changes while a run is active', async () => {
@@ -233,6 +250,9 @@ describe('destination-scoped execution', () => {
     const data = await response.json();
     expect(data).toMatchObject({ createdCount: 0, skippedCount: 0 });
     expect(data.error).toContain('previously matched Notion page');
+    expect(data.connectionsRetained).toBe(true);
+    expect(getPrivateSession(request('status', alice.id))).toBe(alice);
+    expect(alice.brewPlan).toBeUndefined();
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/pages'))).toBe(false);
   });
 
@@ -252,7 +272,39 @@ describe('destination-scoped execution', () => {
     const data = await response.json();
     expect(data).toMatchObject({ partial: true, createdCount: 1, issueCount: 2 });
     expect(JSON.stringify(data)).not.toContain('private-provider-details');
+    expect(getPrivateSession(request('status', alice.id))).toBe(alice);
+    expect(alice.brewPlan).toBeUndefined();
+  });
+
+  it.each(['disconnect', 'expiry'])('never resurrects a session after %s during an in-flight write', async (end) => {
+    const alice = user('alice');
+    alice.notionDestination = { id: pageA, title: 'Alice inbox' };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith(`/pages/${pageA}`)) return json(page(pageA, 'Alice inbox'));
+      if (url.endsWith('/search')) return json({ results: [], has_more: false });
+      if (url.endsWith('/pages')) {
+        if (end === 'disconnect') clearPrivateSession(request('status', alice.id));
+        else alice.expiresAt = Date.now() - 1;
+        return json(childPage(pageB, pageA));
+      }
+      throw new Error('Unexpected request');
+    }));
+    const response = await sync(context(request('sync', alice.id, approve(alice))));
+    expect(await response.json()).toMatchObject({ createdCount: 1, connectionsRetained: false, sessionExpiresAt: null });
+    expect(response.headers.get('set-cookie')).toBeNull();
     expect(getPrivateSession(request('status', alice.id))).toBeUndefined();
+  });
+
+  it('renews only live sessions for twenty minutes and rejects expired or cleared sessions', () => {
+    const alice = user('alice');
+    const now = Date.now();
+    expect(renewPrivateSession(alice, now)).toBe(true);
+    expect(alice.expiresAt).toBe(now + 20 * 60_000);
+    expect(getPrivateSession(request('status', alice.id), alice.expiresAt - 1)).toBe(alice);
+    expect(renewPrivateSession(alice, alice.expiresAt)).toBe(false);
+    const bob = user('bob');
+    clearPrivateSession(request('status', bob.id));
+    expect(renewPrivateSession(bob)).toBe(false);
   });
 });
 
@@ -393,7 +445,7 @@ describe('read-only, destination-bound brew previews', () => {
     expect(getPrivateSession(request('status', alice.id))).toBeUndefined();
   });
 
-  it('handles an empty batch truthfully and clears access on explicit finish', async () => {
+  it('handles an empty batch truthfully and keeps connections until explicit disconnect', async () => {
     const alice = user('alice');
     alice.notionDestination = { id: pageA, title: 'Alice inbox' };
     const fetch = vi.fn(async (url: string) => url.includes('linear.app')
@@ -405,6 +457,9 @@ describe('read-only, destination-bound brew previews', () => {
     expect(plan.issues).toEqual([]);
     const finished = await sync(context(request('sync', alice.id, { destinationId: pageA, previewId: plan.id })));
     expect(await finished.json()).toMatchObject({ issueCount: 0, createdCount: 0, skippedCount: 0 });
+    expect(getPrivateSession(request('status', alice.id))).toBe(alice);
+    expect(alice.brewPlan).toBeUndefined();
+    await disconnect(context(request('disconnect', alice.id, {})));
     expect(getPrivateSession(request('status', alice.id))).toBeUndefined();
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/pages'))).toBe(false);
   });

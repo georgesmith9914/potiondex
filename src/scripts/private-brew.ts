@@ -18,6 +18,7 @@ const clearButton = element<HTMLButtonElement>('disconnect-private');
 const resultPages = element('result-pages');
 type BrewResult = {
   issueCount: number; createdCount: number; skippedCount: number;
+  connectionsRetained: boolean; sessionExpiresAt: number | null;
   created?: Array<{ id: string; title: string; url: string; notionPageId: string }>;
   skipped?: Array<{ id: string; identifier: string; page: NotionPageReference }>;
 };
@@ -132,7 +133,7 @@ function renderPlan(snapshot: BrewPlan) {
   }
   element('approval-label').textContent = creates
     ? `I approve creating up to ${creates} new child ${creates === 1 ? 'page' : 'pages'} from this exact preview inside “${snapshot.destination.title}”.`
-    : 'I’ve reviewed this batch. Finish without creating any pages and clear temporary server access.';
+    : 'I’ve reviewed this batch. Finish without creating any pages and keep my connections ready.';
   previewPanel.classList.remove('hidden');
   previewStatus.textContent = 'Your preview is ready. Read the list, then approve only if it looks right.';
   clearTimeout(expiryTimer);
@@ -271,7 +272,7 @@ runButton.addEventListener('click', async () => {
     if (version !== revision) return;
     element('result-mark').textContent = '✦';
     element('result-title').textContent = data.createdCount ? 'Your loose ends have landed.' : data.issueCount ? 'No new pages: existing imports matched.' : 'No loose ends in this batch.';
-    element('result-detail').textContent = `${data.createdCount} ${data.createdCount === 1 ? 'page' : 'pages'} created · ${data.skippedCount} already tucked away · ${data.issueCount} ${data.issueCount === 1 ? 'issue' : 'issues'} reviewed. Temporary server access cleared. You don’t have to finish everything to call it a day.`;
+    element('result-detail').textContent = `${data.createdCount} ${data.createdCount === 1 ? 'page' : 'pages'} created · ${data.skippedCount} already tucked away · ${data.issueCount} ${data.issueCount === 1 ? 'issue' : 'issues'} reviewed. ${data.connectionsRetained ? 'Connections stay ready for twenty minutes after this brew. Take a fresh peek to brew again, or disconnect to clear them now.' : 'Your session has ended. Reconnect when you’re ready to brew again.'} You don’t have to finish everything to call it a day.`;
     renderResultEvidence(data, approved.destination);
     result.focus();
     await refreshStatus();

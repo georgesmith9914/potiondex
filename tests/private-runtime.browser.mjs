@@ -146,20 +146,23 @@ try {
         if (mode === 'error') { await route.fulfill({ status: 502, json: { error: 'Check the pages shared with Notion, then peek again. No pages were created.' } }); return; }
         previewCount++;
         data = { plan: { id: `${name}-preview-${previewCount}`, expiresAt: (await req.frame().evaluate(() => Date.now())) + 300_000, destination, issues: mode === 'empty' ? [] : [
-          { id: 'fresh-issue', identifier: 'ABC-1', title: `${name} <draft> task`, url: 'https://linear.app/issue/1', status: 'In progress', action: 'create' },
+          { id: 'fresh-issue', identifier: 'ABC-1', title: `${name} <draft> task`, url: 'https://linear.app/issue/1', status: 'In progress', action: mode === 'all-skips' ? 'skip' : 'create', ...(mode === 'all-skips' ? { existingPage: { id: 'dddddddd-dddd-4ddd-dddd-dddddddddddd', title: `${name} <draft> task`, url: 'https://www.notion.so/dddddddddddd4ddddddddddddddddddd' } } : {}) },
           { id: 'old-issue', identifier: 'ABC-2', title: 'Already imported issue', url: 'https://linear.app/issue/2', status: 'Done', action: 'skip', existingPage: { id: 'cccccccc-cccc-4ccc-cccc-cccccccccccc', title: `${name} existing ABC-2`, url: 'https://www.notion.so/cccccccccccc4ccccccccccccccccccc' } },
         ] } };
       } else if (path.endsWith('/sync')) {
         assert.equal(req.postDataJSON().destinationId, id);
         assert.equal(req.postDataJSON().previewId, `${name}-preview-${previewCount}`);
         runCount++;
-        connected = false;
-        destination = null;
         data = mode === 'empty' ? { issueCount: 0, createdCount: 0, skippedCount: 0 } : {
           issueCount: 2, createdCount: 1, skippedCount: 1,
           created: [{ id: 'fresh-issue', title: `${name} <draft> task`, notionPageId: 'dddddddd-dddd-4ddd-dddd-dddddddddddd', url: 'https://www.notion.so/dddddddddddd4ddddddddddddddddddd' }],
           skipped: [{ id: 'old-issue', identifier: 'ABC-2', page: { id: 'cccccccc-cccc-4ccc-cccc-cccccccccccc', title: `${name} existing ABC-2`, url: 'https://www.notion.so/cccccccccccc4ccccccccccccccccccc' } }],
         };
+        if (mode === 'all-skips') data = { ...data, createdCount: 0, skippedCount: 2, created: [], skipped: [
+          { id: 'fresh-issue', identifier: 'ABC-1', page: { id: 'dddddddd-dddd-4ddd-dddd-dddddddddddd', title: `${name} <draft> task`, url: 'https://www.notion.so/dddddddddddd4ddddddddddddddddddd' } }, ...data.skipped,
+        ] };
+        data.connectionsRetained = true;
+        data.sessionExpiresAt = (await req.frame().evaluate(() => Date.now())) + 1_200_000;
         if (mode === 'partial') {
           await route.fulfill({ status: 502, json: { ...data, error: 'The brew stopped. Check Notion before reconnecting.', skippedCount: 0, skipped: [], partial: true } });
           return;
@@ -206,9 +209,25 @@ try {
   assert.match(await fixtures[0].page.locator('#result-detail').textContent(), /1 page created · 1 already tucked away · 2 issues reviewed/);
   assert.equal(await fixtures[0].page.locator('#result-page-evidence a').count(), 3);
   assert(await fixtures[0].page.locator('#result-pages').getByRole('link', { name: 'ABC-2 · Open matched page: Alice existing ABC-2', exact: true }).isVisible());
+  await fixtures[0].page.waitForFunction(() => !document.querySelector('#preview-brew').disabled);
+  assert.equal(await fixtures[0].page.locator('#linear-status').textContent(), 'Ready to brew');
+  assert.equal(await fixtures[0].page.locator('#notion-status').textContent(), 'Ready to brew');
+  assert.equal(await fixtures[0].page.locator('#destination-page').inputValue(), 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa');
+  assert(await fixtures[0].page.locator('#run-sync').isDisabled());
+  assert.match(await fixtures[0].page.locator('#result-detail').textContent(), /Connections stay ready for twenty minutes/);
+  fixtures[0].setMode('all-skips');
+  await fixtures[0].page.locator('#preview-brew').click();
+  await fixtures[0].page.waitForFunction(() => !document.querySelector('#confirm-sync').disabled);
+  assert(!(await fixtures[0].page.locator('#confirm-sync').isChecked()));
+  await fixtures[0].page.locator('#confirm-sync').check();
+  await fixtures[0].page.locator('#run-sync').click();
+  await fixtures[0].page.getByRole('heading', { name: 'No new pages: existing imports matched.', exact: true }).waitFor();
+  await fixtures[0].page.waitForFunction(() => !document.querySelector('#preview-brew').disabled);
+  assert.equal(fixtures[0].getRuns(), 2);
+  assert.equal(await fixtures[0].page.locator('#linear-status').textContent(), 'Ready to brew');
   await fixtures[0].page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   assert.equal(await fixtures[0].page.locator('#result-page-evidence a').count(), 0);
-  assert.equal(fixtures[0].getRuns(), 1);
+  assert.equal(fixtures[0].getRuns(), 2);
   assert.equal(fixtures[1].getRuns(), 0);
   assert(await fixtures[1].page.locator('#run-sync').isEnabled());
   assert.match(await fixtures[1].page.locator('#destination-status').textContent(), /Bob inbox/);
@@ -220,6 +239,8 @@ try {
   assert.match(await casey.locator('#result-detail').textContent(), /Confirmed: 1 created · 0 skipped/);
   assert(await casey.locator('#result-pages').getByRole('link', { name: 'Created: Casey <draft> task', exact: true }).isVisible());
   assert.equal(await casey.locator('#result-page-evidence a').count(), 2);
+  await casey.waitForFunction(() => !document.querySelector('#preview-brew').disabled);
+  assert.equal(await casey.locator('#notion-status').textContent(), 'Ready to brew');
   await casey.locator('#disconnect-private').click();
   await casey.getByRole('button', { name: 'Session cleared', exact: true }).waitFor();
   assert.equal(await casey.locator('#result-page-evidence a').count(), 0);

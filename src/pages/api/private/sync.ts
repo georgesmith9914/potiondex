@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { z } from 'zod';
-import { clearProviderTokens, getPrivateSession } from '../../../utils/private-session';
+import { getPrivateSession, renewPrivateSession, secureCookiePart } from '../../../utils/private-session';
 import { isPrivateMutation, privateJson } from '../../../utils/private-http';
 import { verifyNotionDestination } from '../../../utils/private-notion';
 import { BrewReviewChangedError, alreadyImported, assertBrewSession, claimBrew, createIssuePage } from '../../../utils/private-linear-notion';
@@ -44,6 +44,20 @@ export const POST: APIRoute = async ({ request }) => {
   let skippedCount = 0;
   const created: Array<{ id: string; title: string; url: string; notionPageId: string }> = [];
   const skipped: Array<{ id: string; identifier: string; page: NotionPageReference }> = [];
+  function finish(error?: string) {
+    const connectionsRetained = renewPrivateSession(session);
+    const response = privateJson({
+      ...(error ? { error: `${error} ${connectionsRetained ? 'Your connections are still available. Take a fresh preview before trying again.' : 'Your session has ended. Reconnect before taking a fresh preview.'}`, partial: createdCount > 0 } : {}),
+      issueCount, createdCount, skippedCount, created, skipped, destination: plan!.destination,
+      connectionsRetained, sessionExpiresAt: connectionsRetained ? session.expiresAt : null,
+    }, error ? 502 : 200);
+    if (connectionsRetained) {
+      const maxAge = Math.max(0, Math.ceil((session.expiresAt - Date.now()) / 1000));
+      const base = process.env.OAUTH_REDIRECT_BASE ?? new URL(request.url).origin;
+      response.headers.append('Set-Cookie', `pd_private_session=${session.id}; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secureCookiePart(base)}`);
+    }
+    return response;
+  }
 
   try {
     await verifyNotionDestination(notionToken, parentPageId);
@@ -65,18 +79,11 @@ export const POST: APIRoute = async ({ request }) => {
       createdCount += 1;
     }
   } catch (error) {
-    clearProviderTokens(session.id);
-    const message = error instanceof BrewReviewChangedError ? `${error.message} Temporary server access has been cleared.` : 'Your brew stopped before it finished. Check Notion before reconnecting and taking a fresh peek. Temporary server access has been cleared.';
-    return privateJson({ error: message, issueCount, createdCount, skippedCount, created, skipped, partial: createdCount > 0 }, 502);
+    const message = error instanceof BrewReviewChangedError ? error.message : 'Your brew stopped before it finished. Check Notion before taking a fresh peek. Nothing was rolled back.';
+    return finish(message);
   } finally {
     release();
   }
 
-  clearProviderTokens(session.id);
-  const response = new Response(JSON.stringify({ issueCount, createdCount, skippedCount, created, skipped, destination: plan.destination }), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
-  response.headers.append('Set-Cookie', 'pd_private_session=; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=0');
-  return response;
+  return finish();
 };

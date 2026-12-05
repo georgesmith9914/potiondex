@@ -89,6 +89,14 @@ export function clearPrivateSession(request: Request) {
   if (id) clearProviderTokens(id);
 }
 
+// Renew only the same still-live session; an expired or disconnected session stays gone.
+export function renewPrivateSession(session: PrivateSession, now = Date.now()) {
+  purgeExpiredPrivateMemory(now);
+  if (getMemory().sessions.get(session.id) !== session) return false;
+  session.expiresAt = now + SESSION_TTL_MS;
+  return true;
+}
+
 export function createOAuthState(provider: PrivateProvider, sessionId: string, now = Date.now()) {
   purgeExpiredPrivateMemory(now);
   const memory = getMemory();
