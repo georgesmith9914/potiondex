@@ -1,29 +1,48 @@
 import type { APIRoute } from 'astro';
 import { createOAuthState, getOrCreatePrivateSession, secureCookiePart } from '../../../../utils/private-session';
+import { getAutomation, hostedPath } from '../../../../utils/automation-catalog';
+import { getPrivateOAuthScopes, isPrivateProvider, oauthProviders } from '../../../../utils/private-oauth-errors';
 
 export const GET: APIRoute = ({ request, url }) => {
   const provider = url.searchParams.get('provider');
-  if (!provider || !['linear', 'notion'].includes(provider)) {
+  if (!isPrivateProvider(provider)) {
     return new Response(JSON.stringify({ error: 'Unsupported private provider' }), { status: 400, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   }
 
-  const redirectBase = process.env.OAUTH_REDIRECT_BASE || url.origin;
+  const potion = url.searchParams.get('potion');
+  const automation = potion === null ? undefined : getAutomation(potion);
+  const legacy = potion === null || potion === 'linear-notion-inbox';
+  if (legacy ? !['linear', 'notion'].includes(provider)
+    : !automation || (automation.sourceProvider !== provider && automation.destinationProvider !== provider)) {
+    return new Response(JSON.stringify({ error: 'Choose a valid potion and one of its ingredients' }), { status: 400, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  }
+  const returnTo = hostedPath(potion ?? 'linear-notion-inbox')!;
+  let redirectBase: string;
+  try {
+    const base = new URL(process.env.OAUTH_REDIRECT_BASE || url.origin);
+    if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash || base.pathname !== '/') throw new Error();
+    redirectBase = base.origin;
+  } catch {
+    return new Response('OAuth redirect origin is not configured correctly.', { status: 503, headers: { 'Cache-Control': 'no-store' } });
+  }
   const redirectUri = `${redirectBase}/api/private/oauth/callback?provider=${provider}`;
   const secure = secureCookiePart(redirectBase);
 
-  let authorize: URL;
-  if (provider === 'linear') {
-    const clientId = process.env.LINEAR_CLIENT_ID;
-    if (!clientId) return new Response(JSON.stringify({ error: 'Linear OAuth is not configured' }), { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
-    authorize = new URL('https://linear.app/oauth/authorize');
-    authorize.searchParams.set('client_id', clientId);
-    authorize.searchParams.set('scope', 'read');
-  } else {
-    const clientId = process.env.NOTION_CLIENT_ID;
-    if (!clientId) return new Response(JSON.stringify({ error: 'Notion OAuth is not configured' }), { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
-    authorize = new URL('https://api.notion.com/v1/oauth/authorize');
-    authorize.searchParams.set('client_id', clientId);
+  const config = oauthProviders[provider];
+  const clientId = process.env[`${config.env}_CLIENT_ID`];
+  if (!clientId) return new Response(JSON.stringify({ error: `${config.name} OAuth is not configured` }), { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  const authorize = new URL(config.authorize);
+  authorize.searchParams.set('client_id', clientId);
+  const scopes = getPrivateOAuthScopes(provider, returnTo);
+  if (provider === 'notion') {
     authorize.searchParams.set('owner', 'user');
+  } else {
+    authorize.searchParams.set(provider === 'slack' ? 'user_scope' : 'scope', scopes.join(provider === 'linear' || provider === 'slack' ? ',' : ' '));
+  }
+  if (provider === 'calendar' || provider === 'gmail') {
+    authorize.searchParams.set('access_type', 'online');
+    authorize.searchParams.set('include_granted_scopes', 'false');
+    authorize.searchParams.set('prompt', 'consent');
   }
 
   let session: ReturnType<typeof getOrCreatePrivateSession>;
@@ -31,7 +50,7 @@ export const GET: APIRoute = ({ request, url }) => {
   try {
     session = getOrCreatePrivateSession(request);
     if (session.running) return new Response('A sync is already running.', { status: 409, headers: { 'Cache-Control': 'no-store' } });
-    state = createOAuthState(provider as 'linear' | 'notion', session.id);
+    state = createOAuthState(provider, session.id, Date.now(), returnTo);
   } catch {
     return new Response('Private connections are busy. Please try again later.', { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
@@ -42,5 +61,6 @@ export const GET: APIRoute = ({ request, url }) => {
   response.headers.append('Set-Cookie', `pd_private_session=${encodeURIComponent(session.id)}; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=1200${secure}`);
   response.headers.append('Set-Cookie', `pd_oauth_state=${encodeURIComponent(state)}; Path=/api/private/oauth; HttpOnly; SameSite=Lax; Max-Age=600${secure}`);
   response.headers.set('Cache-Control', 'no-store');
+  response.headers.set('Referrer-Policy', 'no-referrer');
   return response;
 };

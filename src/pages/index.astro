@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import { getCollection } from 'astro:content';
+import { automations, hostedPath } from '../utils/automation-catalog';
 
 // Revalidate homepage HTML so deployments and the daily spotlight do not stay stale.
 Astro.response.headers.set('Cache-Control', 'no-cache, must-revalidate');
@@ -9,6 +10,10 @@ const pantryEntries = await getCollection('pantry');
 const pantry = pantryEntries[0]?.data ?? [];
 const recipes = (await getCollection('potions')).map(({ data }) => data);
 const linearNotion = recipes.find((recipe) => recipe.id === 'linear-notion-inbox');
+const workShelf = automations.flatMap((automation) => {
+  const recipe = recipes.find((recipe) => recipe.id === automation.id);
+  return recipe ? [{ recipe, automation, path: hostedPath(recipe.id) }] : [];
+});
 const pantryById = new Map(pantry.map((item) => [item.id, item]));
 const todayKey = new Date().toISOString().slice(0, 10);
 const daySeed = [...todayKey].reduce((total, character) => total + character.charCodeAt(0), 0);
@@ -33,6 +38,7 @@ const todaysBrewIngredients = todaysBrew?.ingredients.map(({ ingredient_id }) =>
           PotionDex
         </a>
         <div class="flex flex-wrap items-center gap-2">
+          <a href="#everyday-work" class="inline-flex rounded-full bg-[#C96D45] px-3 py-2 text-xs font-black text-white">Five little work wins ✨</a>
           {linearNotion && <a href="#linear-notion-feature" class="inline-flex rounded-full border border-[#6F8167] bg-[#E7EAD9] px-3 py-2 text-xs font-black text-[#50634A]">Linear → Notion 🧺</a>}
           <a href="https://github.com/sponsors/georgesmith9914" target="_blank" rel="noreferrer" class="hidden rounded-full border border-[#C96D45] px-3 py-2 text-xs font-black text-[#9B4C31] sm:inline-flex">💛 Sponsors</a>
           <a href="https://ko-fi.com/M1P22BJ8BB" target="_blank" rel="noreferrer" class="rounded-full bg-[#72A4F2] px-3 py-2 text-xs font-black text-white">☕ Ko-fi</a>
@@ -65,13 +71,31 @@ const todaysBrewIngredients = todaysBrew?.ingredients.map(({ ingredient_id }) =>
               </div>
             </div>
             <div class="flex flex-col gap-3 lg:max-w-64">
-              <a href="/private/linear-notion" class="rounded-2xl bg-[#3F6047] px-5 py-3.5 text-center font-black text-white shadow-[0_4px_0_#263D2C]">Preview my Linear issues →</a>
+              <a href={hostedPath(linearNotion.id)} class="rounded-2xl bg-[#3F6047] px-5 py-3.5 text-center font-black text-white shadow-[0_4px_0_#263D2C]">Preview my Linear issues →</a>
               <a href={`/recipes/${linearNotion.id}`} class="rounded-2xl border border-[#6F8167] bg-[#FFFDF7] px-5 py-3 text-center text-sm font-black text-[#50634A]">View Potion &amp; native setup</a>
               <p class="text-center text-xs leading-5 text-[#50634A]">Connect your own accounts. Taking a peek creates no pages.</p>
             </div>
           </div>
         </section>
       )}
+
+      {workShelf.length > 0 && <section id="everyday-work" aria-labelledby="everyday-work-heading" class="mb-8 scroll-mt-6 rounded-[32px] border-2 border-[#C96D45] bg-[#F0E3CB] p-6 shadow-[0_8px_0_rgba(98,83,61,0.10)] sm:p-8">
+        <p class="text-xs font-black uppercase tracking-[0.18em] text-[#9B4C31]">Five fresh Potions · everyday work, a little softer</p>
+        <h2 id="everyday-work-heading" class="mt-3 text-4xl font-black tracking-tight">Less juggling. More little wins.</h2>
+        <p class="mt-3 max-w-3xl leading-7 text-[#50634A]">Channel chatter, shipped updates, tomorrow’s agenda, inbox snippets, and a garden of follow-up drafts. Choose a Potion, peek at the real facts, then approve the exact brew. No surprise sends.</p>
+        <div class="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+          {workShelf.map(({ recipe, automation, path }) => <article class="flex flex-col rounded-[24px] border border-[#CDBFA7] bg-[#FFFDF7] p-5">
+            <div class="mb-3 flex gap-2 text-2xl" aria-hidden="true">{recipe.ingredients.map(({ ingredient_id }) => pantryById.get(ingredient_id)?.emoji)}</div>
+            <h3 class="text-xl font-black">{recipe.title}</h3>
+            <p class="mt-2 flex-1 text-sm leading-6 text-[#687262]">{recipe.tagline}</p>
+            <ul class="mt-3 space-y-2 text-xs leading-5 text-[#50634A]" aria-label={`${recipe.title} permissions`}>{automation.permissions.map((permission) => <li>✓ {permission}</li>)}</ul>
+            <a href={`/recipes/${recipe.id}`} class="mt-4 rounded-xl bg-[#3F6047] px-3 py-3 text-center text-sm font-black text-white">View Potion &amp; Equip →</a>
+            {path && <a href={path} class="mt-3 text-center text-sm font-black text-[#9B4C31] underline">Peek at my work</a>}
+            <a href={`/remix?from=${recipe.id}`} class="mt-3 text-center text-xs font-bold text-[#50634A] underline">Remix this Potion</a>
+          </article>)}
+        </div>
+        <p class="mt-5 text-xs leading-6 text-[#50634A]">Use your own connected accounts on the brewing desk, or take the prompts and procedural Skills to your AI client. Native sign-in compatibility varies; each Equip guide explains what needs setting up.</p>
+      </section>}
 
       {todaysBrew && (
         <section class="mb-8 overflow-hidden rounded-[32px] border border-[#CDBFA7] bg-[#FFFDF7] shadow-[0_8px_0_rgba(98,83,61,0.10)]">

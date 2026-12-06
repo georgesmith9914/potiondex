@@ -26,7 +26,7 @@ The app listens on `0.0.0.0:4321` in production.
 
 ## Environment
 
-Copy `.env.example` and configure only the GitHub publishing credentials on the server:
+Copy [.env.example](.env.example). Community PR publishing uses these server credentials (independent of hosted user OAuth):
 
 - `GITHUB_TOKEN`
 - `GITHUB_REPO_OWNER`
@@ -87,6 +87,68 @@ Every Skip is rechecked when brewing. If a previewed match disappears, the opera
 - This preview is a deterministic Linear/Notion API adapter, not an interpreter for arbitrary MCP configurations or Skill instructions, and it does not run persistent background automations.
 
 Run `npm test` for mocked-provider isolation/security regressions, `npm run build` for the production build, then `npm run test:browser` for Chromium interactions against that fresh build. The browser test uses a separate temporary server and per-context provider mocks; it does not authorize or modify real accounts. Live provider OAuth and write permissions still require testing with registered applications and real accounts before release.
+
+### Five everyday-work hosted Potions
+
+The homepage’s **Everyday work** shelf links to the native Equip card and an optional hosted brewing desk for each Potion. Hosted desks are deterministic REST API adapters: **no AI/LLM calls, inferred tasks, invented recipients, automatic sends, background schedules, or arbitrary MCP/Skill execution**. Native Potions instead run in the user's own AI client; that client may use its own LLM. These are separate execution boundaries.
+
+| Potion / desk | Read-only preview and approved output |
+| --- | --- |
+| Chatter → Checklists — `/private/brew/slack-linear-intake` | Latest ten human Slack messages on the selected **UTC day**, excluding bots/system messages; original text becomes reviewed issues in the chosen Linear team. No AI prioritization or task inference. |
+| Ship Happens — `/private/brew/github-slack-digest` | Merged PRs and published releases on the selected **UTC day** in the chosen GitHub repository; one factual digest posted to the chosen channel **as the authorized Slack user**. |
+| Tomorrow, Tamed — `/private/brew/calendar-notion-prep` | Selected calendar events on the chosen **UTC day** (tomorrow by default); one Notion child prep page containing supplied agendas and blank questions, not invented summaries. |
+| Inbox → Little Wins — `/private/brew/gmail-notion-inbox` | Latest ten messages from the chosen Gmail label, **not a date filter**, using headers and provided snippets. Reviewed Notion child pages, not inferred tasks. No date picker; stable Gmail import markers omit the brew date. |
+| Follow-Up Garden — `/private/brew/hubspot-gmail-followup` | Up to ten due/overdue deals in the chosen pipeline, due by the chosen UTC date; exact text and actual associated contact email addresses appear in preview. Missing or ambiguous contacts stop safely—never invent or guess a recipient. Creates **Gmail drafts only, never sends**. |
+
+Daily windows are UTC, not the user's local calendar day. This is a deliberately bounded slice, not an exhaustive workspace export. Check the preview rather than assuming everything was included.
+
+#### Operator OAuth setup (Coolify)
+
+Publicly visible cards do **not** mean the hosted flows are ready. Each operator must register the provider applications, enable required APIs/capabilities, configure production consent/distribution, set matching credentials, redeploy, and have each user authorize the required scopes/resources. A connection made for a different Potion may need reconnecting for its additional scopes. Never substitute one global user's token or destination.
+
+Keep `OAUTH_REDIRECT_BASE` at the exact public HTTPS origin (for example `https://potiondex.com`), at **build and runtime**. All callbacks must remain within that origin. Register these **exact** redirect URIs, including the provider query parameter:
+
+| Provider | Environment credentials | Registered callback example |
+| --- | --- | --- |
+| Slack | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` | `https://potiondex.com/api/private/oauth/callback?provider=slack` |
+| GitHub | `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` | `https://potiondex.com/api/private/oauth/callback?provider=github` |
+| Google Calendar | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `https://potiondex.com/api/private/oauth/callback?provider=calendar` |
+| Gmail | **Same Google application and credentials** | `https://potiondex.com/api/private/oauth/callback?provider=gmail` |
+| HubSpot | `HUBSPOT_CLIENT_ID`, `HUBSPOT_CLIENT_SECRET` | `https://potiondex.com/api/private/oauth/callback?provider=hubspot` |
+| Linear | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET` | `https://potiondex.com/api/private/oauth/callback?provider=linear` |
+| Notion | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` | `https://potiondex.com/api/private/oauth/callback?provider=notion` |
+
+`GITHUB_TOKEN` is **only for publishing community Pull Requests**, not hosted GitHub user authorization. Register a GitHub OAuth application for the latter. Never put client secrets, user access tokens, or refresh tokens in public/browser environment variables or exported native files.
+
+Provider setup and permission truth:
+
+- **Slack:** register a PotionDex OAuth app using **user OAuth scopes, not bot scopes/tokens**. Both flows require `channels:read`, `groups:read`, `channels:history`, and `groups:history`; intake also requires `users:read`, and the digest also requires `chat:write`. History access is required for duplicate verification even for the posting flow. Authorize as a user with access to the selected channels and satisfy workspace installation/admin policies. The hosted REST app is independent of Slack's native MCP published/internal fixed-app access requirements.
+- **GitHub:** classic OAuth requests `repo` for repository/PR/release reads. **This grant also permits repository writes**, although PotionDex's hosted adapter only reads GitHub. Tool scoping and approval do not make the underlying grant read-only. Check organization restrictions and any required authorization.
+- **Google:** use a web OAuth client with **both Calendar and Gmail callback URIs registered**. Enable **Google Calendar API and Gmail API** in the same project. Configure the OAuth consent screen, audience and authorized domains; while in testing, explicitly add permitted test users. Calendar requests `https://www.googleapis.com/auth/calendar.readonly`; inbox requests `https://www.googleapis.com/auth/gmail.readonly`; follow-up drafts also request `https://www.googleapis.com/auth/gmail.compose`. Gmail includes restricted scopes: assess Google's current verification/security-assessment requirements and any applicable exemptions before public distribution. Testing mode/test users are not a production verification claim. **Compose permits sending at the provider level**, even though PotionDex only creates reviewed drafts and never invokes send.
+- **HubSpot:** register a distributable OAuth application with `crm.objects.deals.read` and `crm.objects.contacts.read`, and ensure the user's account exposes the intended pipelines/deals/contact associations. This hosted adapter does not modify CRM records. Missing or ambiguous associated addresses require correction at the source, not an AI guess.
+- **Linear / Notion:** intake needs Linear `read` and `write` (the write grant is broader than creating issues); the existing Linear→Notion desk needs read only. Notion uses a public integration with read/insert-content capabilities and pages explicitly shared by the user. Keep the earlier public integration setup and callback troubleshooting guidance.
+
+Native Equip is **not universally one-click sign-in**. Google stdio MCP requires `uvx` installed on the user's machine and user-owned Google OAuth setup as described in the downloaded guide. Slack and HubSpot native MCP require their fixed-app sign-ins/access and compatible client OAuth/transport support; URL-only configuration does not guarantee this. Slack's published/internal MCP app requirements remain distinct from the operator-owned hosted REST OAuth app. Review each client's WORKFLOW guide and provider prerequisites before promising compatibility. Hosted operator credentials must not be copied to native clients.
+
+#### Approval, duplicate checks and ephemeral sessions
+
+1. Connect both providers in the same browser session, choose authorized source/destination resources, and take a **read-only** preview. Resource selectors accept authorized choices rather than arbitrary URLs or pasted private data.
+2. Review the exact proposed bodies, destination, recipients (for drafts), and Create/Skip evidence. Approve a server-owned, session/potion/selection-bound UUID snapshot valid for **at most five minutes**, further shortened by session/provider expiry. Run accepts **only `previewId`**, not client-provided write content. Changing source, destination or date, reconnecting, refreshing resources, replacing the preview, or expiry requires a new preview and consent.
+3. Run consumes the snapshot once; it does not fetch extra source items after approval. Stable import markers, not similar titles alone, identify duplicates. Every reviewed Skip is reverified before writes; a disappeared match requires fresh approval, never a surprise replacement. Duplicate checks stop at strict **100-record verification bounds** when evidence is incomplete; narrow the selection instead of assuming no match.
+4. Results show confirmed created/skipped counts and safe direct destination/item links, including partial failures. A failed write may have completed without confirmation; **no rollback, automatic retry, exactly-once guarantee, or cross-session race exclusion** is promised. Inspect the destination before retrying with a fresh approved snapshot. An already in-flight write can finish after disconnect, but its late response cannot repopulate cleared page content or renew the cleared session.
+5. Both connections and selected resources stay ready after successful, empty, duplicate-only, or failed run attempts while the session remains live. Attempts renew the **20-minute** RAM session, not an expired provider access token. Provider token expiry can end readiness sooner; **refresh tokens are not stored or used**. Disconnect, session expiry, and process restart discard access. Clearing PotionDex does not revoke the provider's grant or undo writes.
+
+Private previews, resources, recipients, and evidence live only in isolated server RAM/current-page DOM. They are not persisted to browser storage or sent to analytics. Navigation/pagehide clears rendered private evidence. The optional public Potion Belt is separate; without pinning, these desk tests require **zero localStorage and sessionStorage entries**.
+
+The existing deployment boundaries also apply here: one Node process or sticky routing to the owning process, no restart/failover session persistence, and a **shared limit of 20 active resource/preview/run operations across the legacy and five new desks**. The session ceiling and bounds are safety limits, not load-test results. Apply ingress limits, monitor provider quotas, keep trusted-host/HTTPS forwarding and CSRF checks intact, and plan an explicitly ephemeral distributed design before scaling.
+
+#### Regression checks and release evidence
+
+Run `npm test`, then `npm run build`, then `npm run test:browser` (legacy desk followed by the five-flow suite). `npm run test:automation-browser` runs just the new suite against an **already fresh build**. Playwright Chromium must be installed locally first (Playwright's browser installer is separate from npm dependencies).
+
+[tests/automation-runtime.browser.mjs](tests/automation-runtime.browser.mjs) starts an isolated built Node server on a free loopback port, clears inherited provider credentials, and blocks external browser traffic. Actual disconnected routes/headers/guards and shelf/native links are tested against that server. Authorized browser scenarios use **per-context mocked application API responses**, checking exact request bodies, isolation, read-only preview/consent, expiration with a controlled browser clock, repeat sessions, duplicate evidence, literal script-like text, safe links, recipients/draft-only UI, partial counts, delayed-response disconnect cleanup, pagehide, storage and mobile overflow.
+
+These tests **do not verify authenticated live-provider OAuth, real provider response contracts, grants, deliveries, or writes**. Before release, separately validate registered applications, exact callbacks, granted scopes, consent/review status, and real preview/write/duplicate behavior using controlled test accounts. Passing mocked tests or a build is not evidence that a production provider integration is ready.
 
 ## Data
 

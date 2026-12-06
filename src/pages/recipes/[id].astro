@@ -1,6 +1,7 @@
 ---
 import '../../styles/global.css';
 import { getCollection } from 'astro:content';
+import { getAutomation, hostedPath } from '../../utils/automation-catalog';
 
 export const prerender = true;
 
@@ -10,6 +11,8 @@ export async function getStaticPaths() {
 }
 
 const { recipe } = Astro.props;
+const hostedRoute = hostedPath(recipe.id);
+const automation = getAutomation(recipe.id);
 const pantryEntries = await getCollection('pantry');
 const pantry = pantryEntries[0]?.data ?? [];
 const pantryById = new Map(pantry.map((item) => [item.id, item]));
@@ -75,8 +78,15 @@ const socialDescription = recipe.tagline;
           <h2 class="mt-2 text-2xl font-black">A peek before you pour</h2>
           <p class="mt-3 max-w-2xl text-sm leading-7 text-[#50634A]">Gather your recent Linear issues, pick their Notion home, and review what will be created or skipped. Nothing gets written until you approve the exact preview.</p>
           <div class="mt-4 flex flex-wrap gap-2 text-xs font-bold"><span class="rounded-full border border-[#A8B49C] px-3 py-2">Reads Linear issues</span><span class="rounded-full border border-[#A8B49C] px-3 py-2">Creates Notion child pages</span><span class="rounded-full border border-[#A8B49C] px-3 py-2">No edits or deletes</span></div>
-          <a href="/private/linear-notion" class="mt-5 inline-block rounded-2xl bg-[#3F6047] px-5 py-3 font-black text-white">Brew this Potion on PotionDex →</a>
+          <a href={hostedRoute} class="mt-5 inline-block rounded-2xl bg-[#3F6047] px-5 py-3 font-black text-white">Brew this Potion on PotionDex →</a>
           <p class="mt-3 text-xs leading-6 text-[#50634A]">Uses your own connected accounts. Prefer your AI client? Equip the same Potion’s prompts and Skills below.</p>
+        </section> : hostedRoute && automation ? <section class="mt-10 rounded-[24px] border border-[#CDBFA7] bg-[#E7EAD9] p-6">
+          <p class="text-xs font-black uppercase tracking-[0.16em] text-[#9B4C31]">Everyday work · review before brewing</p>
+          <h2 class="mt-2 text-2xl font-black">A peek before you pour</h2>
+          <p class="mt-3 text-sm leading-7 text-[#50634A]">Choose your {automation.sourceLabel.toLowerCase()} and {automation.destinationLabel.toLowerCase()}, peek at the actual facts, and approve the exact output before anything is created. {recipe.id === 'gmail-notion-inbox' ? 'This reads the latest ten messages in your chosen label, not just today’s mail.' : recipe.id === 'hubspot-gmail-followup' ? 'Missing recipients are skipped. Drafts are never sent.' : recipe.id === 'calendar-notion-prep' ? 'One factual agenda page, with space for your own questions and notes.' : 'No invented tasks or shipping claims.'}</p>
+          <ul class="mt-4 space-y-2 text-sm leading-6 text-[#50634A]">{automation.permissions.map((permission) => <li>✓ {permission}</li>)}</ul>
+          <a href={hostedRoute} class="mt-5 inline-block rounded-2xl bg-[#3F6047] px-5 py-3 font-black text-white">Brew this Potion on PotionDex →</a>
+          <p class="mt-3 text-xs leading-6 text-[#50634A]">Uses your own connected accounts and a dedicated provider adapter—not an AI chat. Prefer your client? Equip the same procedure below; some ingredients need a configured app and compatible sign-in.</p>
         </section> : <section id="taste-section" class="mt-10 rounded-[24px] border border-[#CDBFA7] bg-[#F7F0DE] p-5">
           <div class="flex flex-wrap items-end justify-between gap-4">
             <div><p class="text-sm font-black uppercase tracking-[0.16em] text-[#C96D45]">Instant taste · no sign-in</p><h2 class="mt-1 text-2xl font-black">Try a safe preview</h2></div>
@@ -107,15 +117,16 @@ const socialDescription = recipe.tagline;
     <dialog id="equip-modal" class="m-auto w-[min(680px,calc(100%-2rem))] rounded-[28px] border border-[#D8CDB9] bg-[#FFFDF7] p-0 text-[#2F4637] shadow-2xl">
       <div class="border-b border-[#D8CDB9] p-5 sm:p-6">
         <div class="flex items-start justify-between gap-4"><div><p class="text-sm font-black uppercase tracking-[0.16em] text-[#C96D45]">One-time setup</p><h2 class="mt-1 text-3xl font-black">Equip {recipe.title}</h2></div><button id="close-equip" class="grid h-10 w-10 place-items-center rounded-full bg-[#F0E3CB] text-xl font-black" aria-label="Close">×</button></div>
-        <div class="mt-5 flex flex-wrap gap-2"><button class="equip-tab rounded-full bg-[#3F6047] px-4 py-2 text-sm font-black text-white" data-client="vscode">VS Code</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="claude">Claude</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="cursor">Cursor</button>{recipe.id === 'linear-notion-inbox' && <button class="equip-tab rounded-full border border-[#C96D45] px-4 py-2 text-sm font-bold" data-client="potiondex">PotionDex Runtime preview</button>}</div>
+        <div class="mt-5 flex flex-wrap gap-2"><button class="equip-tab rounded-full bg-[#3F6047] px-4 py-2 text-sm font-black text-white" data-client="vscode">VS Code</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="claude">Claude</button><button class="equip-tab rounded-full border border-[#D8CDB9] px-4 py-2 text-sm font-bold" data-client="cursor">Cursor</button>{hostedRoute && <button class="equip-tab rounded-full border border-[#C96D45] px-4 py-2 text-sm font-bold" data-client="potiondex">PotionDex Runtime preview</button>}</div>
       </div>
       <div class="p-5 sm:p-6">
+        {automation && <div class="mb-4 rounded-2xl border border-[#C96D45] bg-[#F7F0DE] p-4 text-sm leading-6"><p class="font-black">A little setup honesty</p><p>Native sign-in is not automatic in every client. Slack needs an approved app and compatible sign-in; Google ingredients need local installation and your own Google app; HubSpot needs a configured connector. Follow the ZIP’s guide and ordered workflow, and stop if required tools are missing. Remote ingredients in Claude Desktop use Connectors, not a pasted local-server config.</p></div>}
         <div id="equip-panel" class="space-y-4"></div>
         <div class="mt-6 rounded-2xl bg-[#E7EAD9] p-4"><p class="text-sm font-black">Setup checklist</p><label class="mt-3 flex items-center gap-3 text-sm"><input id="setup-package" type="checkbox" /> Downloaded the setup package</label><label class="mt-2 flex items-center gap-3 text-sm"><input id="setup-files" type="checkbox" /> Added the files to my AI client</label><label class="mt-2 flex items-center gap-3 text-sm"><input id="setup-auth" type="checkbox" /> Completed any required sign-in</label><button id="mark-equipped" class="mt-4 w-full rounded-xl bg-[#3F6047] px-4 py-3 font-black text-white">Mark Potion equipped</button><p id="equipped-status" class="mt-3 text-sm font-bold text-[#687262]"></p></div>
       </div>
     </dialog>
 
-    <script define:vars={{ recipe, pantry }}>
+    <script define:vars={{ recipe, pantry, hostedRoute, automation }}>
       const downloadBlob = (name, blob) => {
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
@@ -146,7 +157,10 @@ const socialDescription = recipe.tagline;
       const agent = `---\nname: ${JSON.stringify(recipe.title)}\ndescription: ${JSON.stringify(recipe.tagline)}\ntools:\n${tools.map((tool) => `  - ${tool}`).join('\n')}\n---\n\n${recipe.system_prompt}\n\n## Starter prompt\n\n${recipe.starter_prompt}\n`;
       const prompt = `---\nmode: agent\n---\n\n${recipe.starter_prompt}\n`;
       const mcpJson = JSON.stringify({ mcpServers: servers }, null, 2);
-      const claudeJson = JSON.stringify({ mcpServers: servers }, null, 2);
+      const claudeServers = automation ? Object.fromEntries(Object.entries(servers).filter(([key]) => pantry.find((item) => item.id === key)?.transport === 'stdio')) : servers;
+      const claudeJson = JSON.stringify({ mcpServers: claudeServers }, null, 2);
+      const workflow = (recipe.skills ?? []).map((skill) => `## ${skill.name}\n\n${skill.instructions}`).join('\n\n');
+      const fullStarter = automation ? `${recipe.title}\n\n${recipe.system_prompt}\n\nAllowed tools only:\n${tools.join('\n')}\n\n${workflow}\n\n## Starter prompt\n${recipe.starter_prompt}\n` : recipe.starter_prompt;
 
       const setupKey = `potiondex-equipped-${recipe.id}`;
       let selectedClient = 'vscode';
@@ -178,9 +192,32 @@ const socialDescription = recipe.tagline;
         } else if (selectedClient === 'claude') {
           panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">Claude setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP.</li><li>Open Claude Desktop Settings → Developer → Edit Config.</li><li>Merge mcpServers from claude_desktop_config.json, preserving unrelated servers.</li><li>Restart Claude, approve sign-in if prompted, and paste the starter prompt.</li></ol><button id="download-claude" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button> <button id="copy-claude" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Copy config</button></div>`;
         } else if (selectedClient === 'potiondex') {
-          panel.innerHTML = `<div class="rounded-2xl border border-[#C96D45] p-4"><p class="font-black">Bring your little wins home</p><p class="mt-1 text-sm leading-6 text-[#687262]">Gather your own ingredients, choose a Notion home, and peek at the actual issues before approving a one-time brew. Read-only previews show Create or Skip; only that reviewed list can be imported. This hosted option uses a dedicated Linear/Notion API adapter, not a general MCP or Skill interpreter.</p><a href="/private/linear-notion" class="mt-3 inline-flex rounded-xl bg-[#C96D45] px-4 py-2.5 font-black text-white">Open the brewing desk</a> <button id="download-potiondex" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Download native files + runtime guide</button></div><div class="rounded-2xl bg-[#E7EAD9] p-4 text-sm leading-6"><p class="font-black">A little privacy note</p><p>Your provider tokens and chosen destination stay in isolated temporary server memory. Connections remain ready after brewing, with twenty minutes renewed for the next brew. Each reviewed snapshot lasts up to five minutes and is approved once. Disconnect, session expiry, or a server restart clears access. Your browser holds an opaque session cookie, not provider tokens.</p></div>`;
+          const heading = recipe.id === 'linear-notion-inbox' ? 'Bring your little wins home' : 'A peek before you pour';
+          panel.innerHTML = `<div class="rounded-2xl border border-[#C96D45] p-4"><p class="font-black">${heading}</p><p class="mt-1 text-sm leading-6 text-[#687262]">Gather your own connected ingredients, choose the source and destination, and review the exact facts and proposed output before approving a one-time brew. Only that reviewed list can be written. This hosted option uses a dedicated provider API adapter, not a general MCP or Skill interpreter.</p><a href="${hostedRoute}" class="mt-3 inline-flex rounded-xl bg-[#C96D45] px-4 py-2.5 font-black text-white">Open the brewing desk</a> <button id="download-potiondex" class="mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]">Download native files + runtime guide</button></div><div class="rounded-2xl bg-[#E7EAD9] p-4 text-sm leading-6"><p class="font-black">A little privacy note</p><p>Your provider tokens and chosen destination stay in isolated temporary server memory, with twenty minutes renewed after each brew. Each reviewed snapshot lasts up to five minutes and is approved once. Disconnect, session expiry, or a server restart clears access. Your browser holds an opaque session cookie, not provider tokens. Clearing access is not revocation or rollback.</p></div>`;
         } else {
           panel.innerHTML = `<div class="rounded-2xl border border-[#D8CDB9] p-4"><p class="font-black">Cursor setup</p><ol class="mt-2 list-decimal space-y-1 pl-5 text-sm leading-6 text-[#687262]"><li>Download and extract the ZIP into the workspace root.</li><li>Restart Cursor or reload the window.</li><li>Open Agent mode and confirm MCP servers appear.</li><li>Approve OAuth if prompted, then paste the starter prompt and review tool approvals.</li></ol><button id="download-cursor" class="mt-4 rounded-xl bg-[#3F6047] px-4 py-2.5 font-black text-white">Download setup ZIP</button></div>`;
+        }
+        if (automation && selectedClient !== 'potiondex') {
+          const steps = panel.querySelector('ol');
+          const heading = panel.querySelector('p');
+          heading.textContent = selectedClient === 'vscode' ? 'VS Code setup · guide first' : selectedClient === 'claude' ? 'Claude setup · local servers + remote connectors' : 'Cursor setup · guide first';
+          steps.replaceChildren();
+          const setupSteps = [
+            'Download the ZIP and read its compatibility guide before changing configuration or signing in.',
+            selectedClient === 'vscode' ? 'Back up and merge the native workspace config; install the Agent, Prompt and Skill folders. Keep the ordered workflow from the ZIP.' : selectedClient === 'claude' ? 'Desktop: merge only local servers from the config; add remote ingredients through supported Connectors. Claude Code: use the full project config and complete sign-in.' : 'Back up and merge the workspace config; install the rule and ordered workflow from the ZIP.',
+            'Configure each ingredient’s required app and compatible sign-in. Confirm the exact allowed tools; stop if any are missing.',
+            selectedClient === 'claude' ? 'Paste the complete starter from the ZIP, including its persona and procedure. Preview first, then approve the exact output.' : 'Reload your client, select the installed agent or rule, and run the starter. Preview first, then approve the exact output.',
+          ];
+          for (const text of setupSteps) { const item = document.createElement('li'); item.textContent = text; steps.append(item); }
+          if (selectedClient === 'claude') {
+            const copy = document.createElement('button');
+            copy.id = 'copy-workflow';
+            copy.className = 'mt-3 rounded-xl border border-[#C96D45] px-4 py-2.5 font-black text-[#9B4C31]';
+            copy.textContent = 'Copy complete starter + procedure';
+            panel.append(copy);
+            copy.addEventListener('click', async () => { await navigator.clipboard.writeText(fullStarter); copy.textContent = 'Procedure copied!'; });
+            panel.querySelector('#copy-claude').textContent = 'Copy local-server config';
+          }
         }
         markClientStatus();
 

@@ -42,6 +42,7 @@ export const POST: APIRoute = async ({ request }) => {
     }
     session.notionDestination = destination;
     delete session.brewPlan;
+    delete session.automationPlan;
     return privateJson({ destination });
   } catch {
     return privateJson({ error: 'That page is not available to your connected Notion account.' }, 403);

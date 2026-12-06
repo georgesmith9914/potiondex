@@ -1,0 +1,109 @@
+---
+import '../../../styles/global.css';
+import { getAutomation } from '../../../utils/automation-catalog';
+import { getOAuthErrorDetails, oauthProviders } from '../../../utils/private-oauth-errors';
+const potion = getAutomation(Astro.params.id ?? '');
+if (!potion) return new Response('Potion not found', { status: 404 });
+Astro.response.headers.set('Cache-Control', 'no-store');
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+const oauthError = Astro.url.searchParams.has('error') ? getOAuthErrorDetails(Astro.url.searchParams.get('error'), Astro.url.searchParams.get('provider'), Astro.url.searchParams.get('status')) : null;
+const icons: Record<string, string> = { 'slack-linear-intake': '💬', 'github-slack-digest': '🐙', 'calendar-notion-prep': '🗓️', 'gmail-notion-inbox': '📬', 'hubspot-gmail-followup': '🌱' };
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" /><meta name="viewport" content="width=device-width" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>{potion.title} — PotionDex brewing desk</title>
+    <meta name="description" content={potion.tagline} />
+  </head>
+  <body class="min-h-screen bg-[#F6F0E4] text-[#2F4637]">
+    <main id="automation-desk" data-potion-id={potion.id} class="mx-auto max-w-5xl px-5 py-8">
+      <nav class="flex flex-wrap justify-between gap-3 text-sm font-black" aria-label="Potion navigation">
+        <a href="/">⚗️ PotionDex / your brewing desk</a>
+        <a href={`/recipes/${potion.id}`} class="text-[#9B4C31] underline underline-offset-4">← Back to the Potion card</a>
+      </nav>
+      <header class="mt-8 rounded-[32px] border border-[#D8CDB9] bg-[#FFFDF7] p-6 shadow-[0_8px_0_rgba(98,83,61,0.10)] sm:p-9">
+        <p class="text-xs font-black uppercase tracking-widest text-[#9B4C31]">Everyday work · a little less scattered</p>
+        <h1 class="mt-3 break-words text-4xl font-black tracking-tight sm:text-5xl"><span aria-hidden="true">{icons[potion.id]}</span> {potion.title}</h1>
+        <p class="mt-4 text-lg leading-8 text-[#61705F]">{potion.tagline}</p>
+        <p class="mt-4 text-sm font-bold">Your accounts. Your chosen home. A peek before every pour.</p>
+      </header>
+      <div class="mt-8 grid items-start gap-6 lg:grid-cols-[1fr_270px]">
+        <div class="min-w-0 space-y-5">
+          {oauthError && <section id="oauth-error" class="rounded-2xl border border-[#C96D45] bg-[#FFF1E6] p-5 text-sm" role="alert">
+            <h2 class="font-black">{oauthError.title}</h2><p class="mt-2 leading-6">{oauthError.detail}</p>
+            <p class="mt-2 text-xs">Diagnostic reference: {oauthError.reference}</p>
+          </section>}
+          <noscript><p class="brew-step">This desk needs JavaScript for account connections and exact previews. Native setup is available on the Potion card.</p></noscript>
+          <section class="brew-step" aria-labelledby="ingredients-heading">
+            <p class="step-label">01 · Ingredients</p><h2 id="ingredients-heading" class="step-heading">Gather your ingredients</h2>
+            <p class="step-copy">Sign in through each service’s own screen. No passwords or tokens to paste here.</p>
+            <div class="mt-5 grid gap-3 sm:grid-cols-2">
+              {[potion.sourceProvider, potion.destinationProvider].map((provider) => <div class="min-w-0 rounded-2xl border border-[#D8CDB9] bg-[#F6F0E4]/60 p-4">
+                <h3 class="font-black">{oauthProviders[provider].name}</h3>
+                <p id={`status-${provider}`} class="mt-2 text-xs font-bold" role="status">Checking…</p>
+                <a id={`connect-${provider}`} href={`/api/private/oauth/start?provider=${provider}&potion=${potion.id}`} class="connect-link">Connect {oauthProviders[provider].name}</a>
+              </div>)}
+            </div>
+            <p id="connection-help" class="step-copy" role="status">Checking the pantry…</p>
+          </section>
+          <section class="brew-step" aria-labelledby="home-heading">
+            <p class="step-label">02 · Your little nook</p><h2 id="home-heading" class="step-heading">Choose what comes in—and where it lands</h2>
+            <p class="step-copy">Only resources your account can access appear here. Choose deliberately; nothing is shared yet.</p>
+            <label for="source-resource" class="mt-5 block text-sm font-black">{potion.sourceLabel}</label>
+            <select id="source-resource" disabled class="resource-select"><option value="">Connect to choose…</option></select>
+            <label for="destination-resource" class="mt-4 block text-sm font-black">{potion.destinationLabel}</label>
+            <select id="destination-resource" disabled class="resource-select"><option value="">Connect to choose…</option></select>
+            {potion.id !== 'gmail-notion-inbox' && <><label for="brew-date" class="mt-4 block text-sm font-black">{potion.id === 'hubspot-gmail-followup' ? 'Follow-ups due by this date (UTC)' : 'Which day? (UTC)'}</label><input id="brew-date" type="date" class="resource-select" /></>}
+            <button id="refresh-resources" disabled class="mt-4 text-sm font-black text-[#9B4C31] underline underline-offset-4">Refresh my choices</button>
+            <p id="resource-status" class="step-copy" role="status"></p>
+            <p class="mt-3 text-xs leading-6 text-[#61705F]">{potion.id === 'gmail-notion-inbox' ? 'Latest ten messages from the selected label, not a date-filtered task inference. Headers and provided snippets only.' : potion.id === 'slack-linear-intake' ? 'Latest ten human messages on the chosen UTC day, proposed as issues with their original text. Bots and system messages are excluded.' : potion.id === 'calendar-notion-prep' ? 'One factual calendar prep page with supplied agendas and blank questions. No invented notes or summaries.' : potion.id === 'github-slack-digest' ? 'One factual digest of merged PRs and published releases on the chosen UTC day, posted as your Slack user.' : 'Up to ten due or overdue deals. Only actual, unambiguous associated contact addresses qualify; missing recipients are not invented. Drafts only—never sent.'}</p>
+          </section>
+          <section class="brew-step" aria-labelledby="preview-heading">
+            <p class="step-label">03 · Peek before pouring</p><h2 id="preview-heading" class="step-heading">See exactly what would land</h2>
+            <button id="preview-automation" disabled class="mt-5 w-full rounded-2xl border-2 border-[#3F6047] bg-[#E7EAD9] p-4 font-black">Peek into the cauldron</button>
+            <p id="preview-status" class="step-copy" role="status">Gather both ingredients and choose your resources first.</p>
+            <div id="automation-preview" hidden class="mt-5">
+              <p id="preview-summary" class="rounded-xl bg-[#F0E3CB] p-4 text-sm font-bold leading-6"></p>
+              <ul id="preview-items" class="mt-3 space-y-3"></ul>
+              <p class="mt-3 text-xs leading-6 text-[#61705F]">Five-minute snapshot at most. The stable import label shown in each item helps verify duplicates. Busy resources with incomplete results stop safely at the 100-record check bound; narrow the selection rather than assuming no match.</p>
+            </div>
+            <label class="mt-5 flex items-start gap-3 rounded-xl border border-[#D8CDB9] p-4 text-sm leading-6"><input id="approve-automation" type="checkbox" disabled class="mt-1 h-4 w-4 shrink-0 accent-[#3F6047]" /><span id="approval-label">I approve only the exact output, recipients, and destination in this preview.</span></label>
+            <button id="run-automation" disabled class="mt-4 w-full break-words rounded-2xl bg-[#3F6047] p-4 font-black text-white">Take a peek before brewing</button>
+          </section>
+          <section id="automation-result" hidden class="brew-step" aria-live="polite" tabindex="-1">
+            <h2 id="result-title" class="step-heading"></h2><p id="result-detail" class="step-copy"></p>
+            <p id="result-destination"></p><ul id="result-links" class="mt-4 space-y-2"></ul>
+          </section>
+        </div>
+        <aside class="space-y-5 lg:sticky lg:top-6" aria-label="Potion notes">
+          <section class="brew-step bg-[#E7EAD9]">
+            <h2 class="font-black">A pinch of permission</h2>
+            <ul class="mt-3 space-y-3 text-xs leading-6">{potion.permissions.map((permission) => <li>{permission}</li>)}</ul>
+            <p class="mt-3 text-xs leading-6">Account grants can be broader than this Potion’s actions. Approval and tool scoping do not remove permissions from the provider grant.</p>
+          </section>
+          <section class="brew-step">
+            <h2 class="font-black">Ready for another little win</h2>
+            <p class="step-copy">Connections stay in temporary server memory, with twenty minutes renewed after each brew. Each preview is approved once. Disconnect, expiry, or server restart clears access. No private browser storage, background runs, or hosted AI calls.</p>
+            <button id="disconnect-automation" class="mt-4 text-sm font-black text-[#9B4C31] underline underline-offset-4">Disconnect &amp; clear session</button>
+            <p class="mt-3 text-xs leading-6">This clears all hosted connections in this browser session. It does not revoke provider grants or undo writes already in flight.</p>
+          </section>
+          <a href={`/recipes/${potion.id}`} class="block text-center text-sm font-black text-[#9B4C31] underline">Equip in my own AI client →</a>
+        </aside>
+      </div>
+      <p class="mt-10 text-center text-xs font-bold text-[#61705F]">A little less scattered. A little more breathing room.</p>
+    </main>
+    <script src="../../../scripts/automation-brew.ts"></script>
+  </body>
+</html>
+<style>
+  [hidden] { display: none !important; }
+  .brew-step { border: 1px solid #D8CDB9; border-radius: 24px; padding: 1.5rem; background: #FFFDF7; }
+  .step-label { font-size: .7rem; font-weight: 900; text-transform: uppercase; letter-spacing: .14em; color: #9B4C31; }
+  .step-heading { margin-top: .5rem; font-size: 1.45rem; line-height: 1.3; font-weight: 900; }
+  .step-copy { margin-top: .65rem; font-size: .875rem; line-height: 1.75; color: #61705F; overflow-wrap: anywhere; }
+  .resource-select { display: block; margin-top: .5rem; width: 100%; min-width: 0; border: 1px solid #CDBFA7; border-radius: .75rem; background: white; padding: .8rem; font-size: .875rem; }
+  .connect-link { display: block; margin-top: .8rem; border: 1px solid #C96D45; border-radius: .75rem; padding: .65rem; text-align: center; font-size: .875rem; font-weight: 900; color: #9B4C31; }
+  button:disabled, select:disabled, input:disabled { opacity: .55; cursor: not-allowed; }
+  :is(a, button, input, select):focus-visible { outline: 3px solid #9B4C31; outline-offset: 4px; }
+</style>
