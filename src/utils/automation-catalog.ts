@@ -11,6 +11,7 @@ export type Automation = {
   destinationLabel: string;
   writeLabel: string;
   defaultDate: 'today' | 'tomorrow';
+  dateMode?: 'none';
   permissions: string[];
 };
 
@@ -45,6 +46,7 @@ export const automations: Automation[] = [
     sourceProvider: 'gmail', destinationProvider: 'notion',
     sourceLabel: 'Gmail inbox', destinationLabel: 'Notion page', writeLabel: 'Create reviewed inbox pages',
     defaultDate: 'today',
+    dateMode: 'none',
     permissions: ['Reads mail; this connection requests no mail-writing permissions', 'Reads shared Notion pages and creates reviewed child pages'],
   },
   {
@@ -54,6 +56,30 @@ export const automations: Automation[] = [
     sourceLabel: 'HubSpot pipeline', destinationLabel: 'Gmail drafts', writeLabel: 'Create reviewed drafts',
     defaultDate: 'today',
     permissions: ['Reads deals, pipelines, and associated contacts; cannot change your CRM', 'Reads mail and creates drafts only in PotionDex; Google’s compose grant also permits sending'],
+  },
+  {
+    id: 'gmail-linear-tasks', title: 'Starred → Started',
+    tagline: 'Give starred mail a reviewed starting point in Linear.',
+    sourceProvider: 'gmail', destinationProvider: 'linear',
+    sourceLabel: 'Gmail starred or personal label', destinationLabel: 'Linear team', writeLabel: 'Create reviewed issues',
+    defaultDate: 'today', dateMode: 'none',
+    permissions: ['Reads mail; this connection requests no mail-writing permissions', 'Creates reviewed Linear issues; Linear’s write grant also permits other account changes'],
+  },
+  {
+    id: 'gmail-asana-tasks', title: 'Starred → Started · Asana',
+    tagline: 'Give starred mail a factual, reviewed home in Asana.',
+    sourceProvider: 'gmail', destinationProvider: 'asana',
+    sourceLabel: 'Gmail starred or personal label', destinationLabel: 'Asana workspace / project', writeLabel: 'Create reviewed tasks',
+    defaultDate: 'today', dateMode: 'none',
+    permissions: ['Reads mail only; Gmail stays unchanged', 'Reads workspaces, projects and tasks; creates reviewed tasks. Asana’s task-write grant also permits changes to existing tasks'],
+  },
+  {
+    id: 'gmail-monday-items', title: 'Starred → Started · monday',
+    tagline: 'Give starred mail a factual, reviewed home on your board.',
+    sourceProvider: 'gmail', destinationProvider: 'monday',
+    sourceLabel: 'Gmail starred or personal label', destinationLabel: 'monday board / group / long-text column', writeLabel: 'Create reviewed items',
+    defaultDate: 'today', dateMode: 'none',
+    permissions: ['Reads mail only; Gmail stays unchanged', 'Reads account and board structure; creates reviewed items with one chosen long-text column. monday’s board-write grant permits broader changes'],
   },
 ];
 

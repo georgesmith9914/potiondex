@@ -1,8 +1,9 @@
 import type { APIRoute } from 'astro';
-import { consumeOAuthState, getCookie, getOAuthStateProvider, getOAuthStateReturnTo, getOAuthStateRequestedScopes, getPrivateSession, secureCookiePart, setProviderToken } from '../../../../utils/private-session';
+import { consumeOAuthState, getCookie, getOAuthStateProvider, getOAuthStateReturnTo, getOAuthStateRequestedScopes, getOAuthStateVerifier, getPrivateSession, secureCookiePart, setProviderToken } from '../../../../utils/private-session';
 import { oauthProviders, OAuthExchangeError, readOAuthGrant } from '../../../../utils/private-oauth-errors';
 
 export const GET: APIRoute = async ({ request, url }) => {
+  if (['provider', 'code', 'state', 'error', 'iss', 'status'].some((key) => url.searchParams.getAll(key).length > 1)) return new Response('Ambiguous OAuth callback', { status: 400, headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   const providerHint = url.searchParams.get('provider');
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
@@ -10,7 +11,7 @@ export const GET: APIRoute = async ({ request, url }) => {
   let redirectBase: string;
   try {
     const base = new URL(process.env.OAUTH_REDIRECT_BASE || url.origin);
-    if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash || base.pathname !== '/') throw new Error();
+    if (!['https:', 'http:'].includes(base.protocol) || (base.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) || base.username || base.password || base.search || base.hash || base.pathname !== '/') throw new Error();
     redirectBase = base.origin;
   } catch {
     return new Response('OAuth redirect origin is not configured correctly.', { status: 503, headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
@@ -29,6 +30,7 @@ export const GET: APIRoute = async ({ request, url }) => {
   const provider = session && stateCookie === state ? getOAuthStateProvider(state, session.id) : undefined;
   const returnTo = session && provider ? getOAuthStateReturnTo(state, session.id) : undefined;
   const requestedScopes = session && provider ? getOAuthStateRequestedScopes(state, session.id) : undefined;
+  const verifier = session && provider ? getOAuthStateVerifier(state, provider, session.id) : undefined;
   if (!session || !provider || !returnTo || !requestedScopes || (providerHint !== null && providerHint !== provider) || !consumeOAuthState(state, provider, session.id)) {
     return new Response('OAuth state mismatch or expired session', { status: 400, headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
   }
@@ -39,6 +41,7 @@ export const GET: APIRoute = async ({ request, url }) => {
     response.headers.append('Set-Cookie', `pd_oauth_state=; Path=/api/private/oauth; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
     return response;
   };
+  if (provider === 'monday' && url.searchParams.get('iss') !== 'https://auth.monday.com') return finish(`connected=0&provider=${provider}&error=oauth_invalid_response`);
   if (providerError) return finish(`connected=0&provider=${provider}&error=oauth_access_denied`);
 
   const redirectUri = `${redirectBase}/api/private/oauth/callback?provider=${provider}`;
@@ -47,6 +50,8 @@ export const GET: APIRoute = async ({ request, url }) => {
   const exchangeStartedAt = Date.now();
 
   try {
+    if (provider === 'monday' && (url.searchParams.get('iss') !== 'https://auth.monday.com' || url.searchParams.get('status') !== 'success')) throw new OAuthExchangeError('invalid_response');
+    if (['asana', 'monday'].includes(provider) && !verifier) throw new OAuthExchangeError('invalid_grant');
     const config = oauthProviders[provider];
     const clientId = process.env[`${config.env}_CLIENT_ID`];
     const clientSecret = process.env[`${config.env}_CLIENT_SECRET`];
@@ -55,6 +60,7 @@ export const GET: APIRoute = async ({ request, url }) => {
     let body: URLSearchParams | string = new URLSearchParams({
       grant_type: 'authorization_code', code: code!, redirect_uri: redirectUri,
       client_id: clientId, client_secret: clientSecret,
+      ...(verifier ? { code_verifier: verifier } : {}),
     });
     if (provider === 'notion') {
       headers.Authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
@@ -64,9 +70,25 @@ export const GET: APIRoute = async ({ request, url }) => {
     }
     const response = await fetch(config.token, { method: 'POST', signal: AbortSignal.timeout(15_000), redirect: 'error', headers, body });
     grant = await readOAuthGrant(response, provider);
+    if (provider === 'asana') {
+      // Asana's documented code exchange may omit scope. Confirm the actual
+      // active grant rather than assuming consent from the authorization URL.
+      const info = await fetch('https://app.asana.com/-/token_info', {
+        method: 'POST', signal: AbortSignal.timeout(15_000), redirect: 'error',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams({ token: grant.token }),
+      });
+      const data: unknown = await info.json().catch(() => null);
+      if (!info.ok || !data || typeof data !== 'object' || Array.isArray(data)) throw new OAuthExchangeError('invalid_response');
+      const record = data as Record<string, unknown>;
+      if (Object.hasOwn(record, 'error') || record.active !== true || record.token_type !== 'bearer' || record.client_id !== clientId || typeof record.scope !== 'string' || typeof record.expires_in !== 'number' || !Number.isSafeInteger(record.expires_in) || record.expires_in <= 0) throw new OAuthExchangeError('invalid_response');
+      grant.scopes = record.scope.split(/[\s,]+/).filter(Boolean);
+      grant.expiresIn = Math.min(grant.expiresIn ?? 0, record.expires_in);
+    }
     const requiredScopes = requestedScopes;
     // Google granular consent and Slack optional scopes must not mark a partial grant ready.
-    if ((provider === 'gmail' || provider === 'calendar' || provider === 'slack') && !grant.scopes) throw new OAuthExchangeError('invalid_response');
+    if ((provider === 'gmail' || provider === 'calendar' || provider === 'slack' || provider === 'monday') && !grant.scopes) throw new OAuthExchangeError('invalid_response');
+    if (['asana', 'monday'].includes(provider) && !grant.expiresIn) throw new OAuthExchangeError('invalid_response');
     if (grant.scopes && !requiredScopes.every((scope) => grant.scopes!.includes(scope))) throw new OAuthExchangeError('access_denied');
     // Linear/GitHub/HubSpot can omit scope on a successful exchange. Only the
     // scopes sealed in this one-use server state may supply that missing metadata.

@@ -74,6 +74,10 @@ afterEach(() => {
 });
 
 describe('allowlisted private status and scoped resources', () => {
+  it('keeps the hosted catalog at eight flows with all Gmail imports date-free', () => {
+    expect(new Set(ids)).toEqual(new Set(['slack-linear-intake', 'github-slack-digest', 'calendar-notion-prep', 'gmail-notion-inbox', 'hubspot-gmail-followup', 'gmail-linear-tasks', 'gmail-asana-tasks', 'gmail-monday-items']));
+    for (const automation of automations.filter((automation) => automation.sourceProvider === 'gmail')) expect(automation.dateMode).toBe('none');
+  });
   it.each(ids)('%s exposes only required-provider configured/connected flags and safe session state', async (id) => {
     const session = user('alice', id);
     const automation = automations.find((automation) => automation.id === id)!;
@@ -98,6 +102,8 @@ describe('allowlisted private status and scoped resources', () => {
   it.each([
     ['slack-linear-intake', 'linear', ['read']],
     ['slack-linear-intake', 'linear', undefined],
+    ['gmail-linear-tasks', 'linear', ['read']],
+    ['gmail-linear-tasks', 'linear', undefined],
     ['github-slack-digest', 'slack', ['channels:read', 'groups:read', 'channels:history', 'groups:history', 'users:read']],
     ['github-slack-digest', 'slack', ['channels:read', 'groups:read', 'chat:write']],
     ['hubspot-gmail-followup', 'gmail', ['https://www.googleapis.com/auth/gmail.readonly']],
@@ -278,9 +284,9 @@ describe('one-use reviewed execution and accurate evidence', () => {
     blocked.resolve(); expect((await running).status).toBe(200);
     expect(createAutomationItem).toHaveBeenCalledTimes(1);
   });
-  it('verifies every Skip before any Create and stops without replacement writes if a later Skip disappeared', async () => {
-    const session = user();
-    const response = await call('run', session, approve(session, [item('create-first'), item('lost', 'skip')]));
+  it.each(ids)('%s verifies every Skip before any Create and stops without replacement writes if a later Skip disappeared', async (id) => {
+    const session = user('alice', id);
+    const response = await call('run', session, approve(session, [item('create-first'), item('lost', 'skip')], id), id);
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({ createdCount: 0, skippedCount: 0, connectionsRetained: true, error: expect.stringContaining('previously matched') });
     expect(createAutomationItem).not.toHaveBeenCalled(); expect(session.automationPlan).toBeUndefined();
@@ -303,10 +309,10 @@ describe('one-use reviewed execution and accurate evidence', () => {
     expect(await (await call('run', session, approve(session))).json()).toMatchObject({ createdCount: 0, skippedCount: 1, skipped: [result] });
     expect(createAutomationItem).not.toHaveBeenCalled();
   });
-  it('accurately counts a race duplicate returned by createAutomationItem as Skip, not a write', async () => {
-    const session = user();
+  it.each(ids)('%s accurately counts a race duplicate returned by createAutomationItem as Skip, not a write', async (id) => {
+    const session = user('alice', id);
     vi.mocked(createAutomationItem).mockImplementation(async (_id, _selection, _item, _tokens, _active, options) => { options?.onDuplicate?.(result); return result; });
-    expect(await (await call('run', session, approve(session))).json()).toMatchObject({ createdCount: 0, skippedCount: 1, created: [], skipped: [result] });
+    expect(await (await call('run', session, approve(session, [item()], id), id)).json()).toMatchObject({ createdCount: 0, skippedCount: 1, created: [], skipped: [result] });
     expect(createAutomationItem).toHaveBeenCalledTimes(1);
   });
   it('reports partial counts and evidence without reflecting unexpected exception inputs or retrying', async () => {
@@ -357,6 +363,46 @@ describe('one-use reviewed execution and accurate evidence', () => {
 });
 
 describe('scope requests and callback grant metadata', () => {
+  it.each(['gmail', 'linear'] as const)('seals the new pair’s %s scopes and exact return route; callback query cannot escalate or redirect', async (provider) => {
+    const id = 'gmail-linear-tasks';
+    const session = user('alice', id);
+    const env = oauthProviders[provider].env;
+    vi.stubEnv(`${env}_CLIENT_ID`, 'operator-id'); vi.stubEnv(`${env}_CLIENT_SECRET`, 'operator-secret');
+    const started = await startOAuth(context(request(session, undefined, `${origin}/api/private/oauth/start?provider=${provider}&potion=${id}`)));
+    const auth = new URL(started.headers.get('location')!);
+    const expected = provider === 'linear' ? ['read', 'write'] : ['https://www.googleapis.com/auth/gmail.readonly'];
+    expect(auth.searchParams.get('scope')?.split(/[ ,]+/)).toEqual(expected);
+    const state = auth.searchParams.get('state')!;
+    const req = request(session, undefined, `${origin}/api/private/oauth/callback?code=test-code&state=${state}&potion=hubspot-gmail-followup&returnTo=https://evil.test&scope=write`);
+    req.headers.set('cookie', `pd_private_session=${session.id}; pd_oauth_state=${state}`);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'new-token', scope: expected.join(' '), expires_in: 600 }))));
+    expect((await callback(context(req))).headers.get('location')).toBe(`${origin}/private/brew/${id}?connected=1&provider=${provider}`);
+    expect(session.providerScopes?.[provider]).toEqual(expected);
+    expect((await callback(context(req))).status).toBe(400);
+    expect((await startOAuth(context(request(session, undefined, `${origin}/api/private/oauth/start?provider=notion&potion=${id}`)))).status).toBe(400);
+    expect(() => createOAuthState('gmail', session.id, Date.now(), `/private/brew/${id}/extra`)).toThrow('Unsupported OAuth return path');
+  });
+  it('new pair grants never enable Gmail compose, and legacy Linear read never enables new issue writes', async () => {
+    const id = 'gmail-linear-tasks'; const session = user('alice', id, true);
+    session.providerScopes!.gmail = getPrivateOAuthScopes('gmail', hostedPath(id)!);
+    session.providerScopes!.linear = getPrivateOAuthScopes('linear', '/private/linear-notion');
+    expect((await (await call('status', session, undefined, id)).json()).connected).toEqual({ gmail: true, linear: false });
+    expect((await (await call('status', session, undefined, 'hubspot-gmail-followup')).json()).connected.gmail).toBe(false);
+    expect((await call('preview', session, selection, id)).status).toBe(401);
+    expect(previewAutomation).not.toHaveBeenCalled();
+  });
+  it.each(['session', 'gmail', 'linear'] as const)('new pair cannot run or renew after %s expiry and cannot consume another flow’s approval', async (expiry) => {
+    const id = 'gmail-linear-tasks'; const session = user('alice', id, true);
+    const approval = approve(session, [item()], id);
+    expect((await call('run', session, approval, defaultId)).status).toBe(409);
+    if (expiry === 'session') session.expiresAt = Date.now() - 1;
+    else session.providerExpiresAt = { [expiry]: Date.now() - 1 };
+    const response = await call('run', session, approval, id);
+    expect(response.status).toBe(401);
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(session.automationPlan).toBeUndefined();
+    expect(createAutomationItem).not.toHaveBeenCalled();
+  });
   it('requests Slack history for the digest duplicate check, as user scopes only', async () => {
     vi.stubEnv('SLACK_CLIENT_ID', 'operator-id');
     const session = user();

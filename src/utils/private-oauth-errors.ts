@@ -8,6 +8,9 @@ export const oauthProviders = {
   calendar: { name: 'Google Calendar', env: 'GOOGLE', authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token' },
   gmail: { name: 'Gmail', env: 'GOOGLE', authorize: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token' },
   hubspot: { name: 'HubSpot', env: 'HUBSPOT', authorize: 'https://app.hubspot.com/oauth/authorize', token: 'https://api.hubapi.com/oauth/v1/token' },
+  asana: { name: 'Asana', env: 'ASANA', authorize: 'https://app.asana.com/-/oauth_authorize', token: 'https://app.asana.com/-/oauth_token' },
+  // Verified against the official OAuth 2.1 guide and authorization-server metadata.
+  monday: { name: 'monday.com', env: 'MONDAY', authorize: 'https://auth.monday.com/oauth2/authorize', token: 'https://auth.monday.com/oauth_ms/oauth/token' },
 } as const;
 
 export function isPrivateProvider(value: string | null): value is PrivateProvider {
@@ -17,8 +20,10 @@ export function isPrivateProvider(value: string | null): value is PrivateProvide
 // returnTo is sealed in server-held state, never taken from callback scope/potion queries.
 export function getPrivateOAuthScopes(provider: PrivateProvider, returnTo: string): string[] {
   switch (provider) {
-    case 'linear': return returnTo === '/private/brew/slack-linear-intake' ? ['read', 'write'] : ['read'];
+    case 'linear': return ['/private/brew/slack-linear-intake', '/private/brew/gmail-linear-tasks'].includes(returnTo) ? ['read', 'write'] : ['read'];
     case 'notion': return []; // Capabilities and page sharing are configured in the public integration.
+    case 'asana': return ['workspaces:read', 'teams:read', 'projects:read', 'tasks:read', 'tasks:write'];
+    case 'monday': return ['account:read', 'boards:read', 'boards:write'];
     case 'slack': return returnTo === '/private/brew/github-slack-digest'
       ? ['channels:read', 'groups:read', 'channels:history', 'groups:history', 'chat:write']
       : ['channels:read', 'groups:read', 'channels:history', 'groups:history', 'users:read'];
@@ -73,9 +78,11 @@ export async function readOAuthGrant(response: Response, provider?: PrivateProvi
   if (grant.token_type !== undefined && (typeof grant.token_type !== 'string' || !['bearer', 'user'].includes(grant.token_type.toLowerCase()))) {
     throw new OAuthExchangeError('invalid_response', response.status);
   }
+  if ((provider === 'asana' || provider === 'monday') && (typeof grant.token_type !== 'string' || grant.token_type.toLowerCase() !== 'bearer')) throw new OAuthExchangeError('invalid_response', response.status);
   const expires = grant.expires_in;
   const expiresIn = expires === undefined ? undefined : typeof expires === 'number' ? expires : typeof expires === 'string' && /^\d+$/.test(expires) ? Number(expires) : NaN;
   if (expiresIn !== undefined && (!Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > Number.MAX_SAFE_INTEGER / 1000)) throw new OAuthExchangeError('invalid_response', response.status);
+  if ((provider === 'asana' || provider === 'monday') && !Number.isSafeInteger(expiresIn)) throw new OAuthExchangeError('invalid_response', response.status);
   const scope = grant.scope;
   const scopes = typeof scope === 'string' ? scope.split(/[\s,]+/).filter(Boolean)
     : Array.isArray(scope) && scope.every((entry) => typeof entry === 'string') ? scope as string[] : undefined;

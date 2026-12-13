@@ -1,12 +1,14 @@
 import { Buffer } from 'node:buffer';
 import { z } from 'zod';
 import { notionRequest, notionChildPage, notionDestination, pageIdSchema, NotionRequestError } from './private-notion';
+import { automationLink } from './automation-links';
+import { taskResources, verifyTaskDestination, matchTask, createTask } from './automation-task-adapters';
 
-export type AutomationProvider = 'slack' | 'github' | 'calendar' | 'gmail' | 'hubspot' | 'linear' | 'notion';
+export type AutomationProvider = 'slack' | 'github' | 'calendar' | 'gmail' | 'hubspot' | 'linear' | 'notion' | 'asana' | 'monday';
 export type Resource = { id: string; title: string; url?: string };
 export type AutomationItem = { id: string; title: string; body: string; sourceUrl: string; marker: string; action: 'create' | 'skip'; existing?: Resource; recipient?: string };
 export type AutomationSelection = { sourceId: string; destinationId: string; date: string };
-export type AutomationId = 'slack-linear-intake' | 'github-slack-digest' | 'calendar-notion-prep' | 'gmail-notion-inbox' | 'hubspot-gmail-followup';
+export type AutomationId = 'slack-linear-intake' | 'github-slack-digest' | 'calendar-notion-prep' | 'gmail-notion-inbox' | 'hubspot-gmail-followup' | 'gmail-linear-tasks' | 'gmail-asana-tasks' | 'gmail-monday-items';
 export type Tokens = Partial<Record<AutomationProvider, string>>;
 
 // No token/content cache, retries, logging, persistence, or model calls. The caller owns
@@ -18,8 +20,12 @@ const adapters = {
   'calendar-notion-prep': ['calendar', 'notion'],
   'gmail-notion-inbox': ['gmail', 'notion'],
   'hubspot-gmail-followup': ['hubspot', 'gmail'],
+  'gmail-linear-tasks': ['gmail', 'linear'],
+  'gmail-asana-tasks': ['gmail', 'asana'],
+  'gmail-monday-items': ['gmail', 'monday'],
 } as const;
-const automationId = z.enum(['slack-linear-intake', 'github-slack-digest', 'calendar-notion-prep', 'gmail-notion-inbox', 'hubspot-gmail-followup']);
+const automationId = z.enum(['slack-linear-intake', 'github-slack-digest', 'calendar-notion-prep', 'gmail-notion-inbox', 'hubspot-gmail-followup', 'gmail-linear-tasks', 'gmail-asana-tasks', 'gmail-monday-items']);
+const starredImport = (id?: AutomationId) => !!id && ['gmail-linear-tasks', 'gmail-asana-tasks', 'gmail-monday-items'].includes(id);
 const opaqueId = z.string().min(1).max(500).regex(/^[^\s\x00-\x1f\x7f]+$/);
 const numericId = z.string().regex(/^[1-9]\d{0,29}$/);
 const gmailId = z.string().regex(/^[a-f0-9]{1,64}$/i);
@@ -33,11 +39,7 @@ const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((date) => {
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
 });
 const selectionSchema = z.object({ sourceId: opaqueId, destinationId: opaqueId, date: dateSchema }).strict();
-const linkSchema = z.string().max(2000).url().refine((value) => {
-  const url = new URL(value);
-  return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
-    ['app.slack.com', 'github.com', 'calendar.google.com', 'mail.google.com', 'app.hubspot.com', 'linear.app', 'www.notion.so'].includes(url.hostname);
-});
+const linkSchema = z.string().max(2000).url().refine(automationLink);
 const resourceSchema = z.object({ id: opaqueId, title: z.string().min(1).max(500), url: linkSchema.optional() });
 const emailSchema = z.string().max(254).email().regex(/^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9.-]+$/);
 const itemSchema = z.object({
@@ -58,6 +60,8 @@ const encode = encodeURIComponent;
 const jsonPost = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
 const noop = () => {};
 
+// The task adapter's reverse value import is read only inside fail(), after
+// module initialization. Keep it out of top-level schemas/defaults (ESM TDZ).
 export class AutomationAdapterError extends Error {}
 const AdapterError = AutomationAdapterError;
 function fail(message: string): never { throw new AdapterError(message); }
@@ -66,10 +70,12 @@ function permissions(provider: AutomationProvider): never {
     slack: 'Reconnect your Slack user account with channel read/history, user read, and chat write permissions; join a writable channel.',
     github: 'Reconnect GitHub with access to your repositories, pull requests, and releases.',
     calendar: 'Reconnect Google Calendar with calendar-list and event read permissions.',
-    gmail: 'Reconnect Gmail with mail read and draft compose permissions. Mail is never sent.',
+    gmail: 'Reconnect Gmail with this Potion’s required permissions: read-only for mail imports, read and compose only for the draft garden. Mail is never sent.',
     hubspot: 'Reconnect HubSpot with deal, pipeline, account, and associated-contact read permissions.',
     linear: 'Reconnect Linear with team/issue read and issue create permissions.',
     notion: 'Share an active destination page with the Notion connection and allow reading and inserting content.',
+    asana: 'Reconnect Asana with workspace/project/task read and task write permissions; choose an active project.',
+    monday: 'Reconnect monday with account/board read and board write permissions; choose an active board, group and long-text column.',
   };
   fail(`${provider === 'github' ? 'GitHub' : provider === 'gmail' ? 'Gmail' : provider[0].toUpperCase() + provider.slice(1)} access was not confirmed. ${guidance[provider]}`);
 }
@@ -95,7 +101,7 @@ const origins = {
   calendar: 'https://www.googleapis.com/calendar/v3/', gmail: 'https://gmail.googleapis.com/gmail/v1/users/me/',
   hubspot: 'https://api.hubapi.com/', linear: 'https://api.linear.app/',
 } as const;
-async function request(provider: Exclude<AutomationProvider, 'notion'>, tokens: Tokens, path: string, assertActive: () => void, init: RequestInit = {}) {
+async function request(provider: keyof typeof origins, tokens: Tokens, path: string, assertActive: () => void, init: RequestInit = {}) {
   assertActive();
   const token = tokenFor(tokens, provider);
   const response = await fetch(origins[provider] + path, {
@@ -176,7 +182,8 @@ const notionPage = z.object({ object: z.literal('page'), id: pageIdSchema, ...ac
 const notionResults = z.object({ results: z.array(notionPage).max(100), has_more: z.boolean(), next_cursor: z.string().nullish() });
 const repoSchema = z.object({ id: z.number().int().positive().safe(), full_name: z.string().regex(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/).refine((name) => !['.', '..'].includes(name.split('/')[1])), permissions: z.object({ pull: z.boolean() }), disabled: z.boolean().optional() });
 
-async function resources(provider: AutomationProvider, kind: 'source' | 'destination', tokens: Tokens, assertActive: () => void): Promise<Resource[]> {
+async function resources(provider: AutomationProvider, kind: 'source' | 'destination', tokens: Tokens, assertActive: () => void, id?: AutomationId): Promise<Resource[]> {
+  if (provider === 'asana' || provider === 'monday') return taskResources(provider, tokens, assertActive);
   if (provider === 'slack') {
     const auth = await slackIdentity(tokens, assertActive);
     const { value } = await request('slack', tokens, 'conversations.list?types=public_channel,private_channel&exclude_archived=true&limit=100', assertActive);
@@ -220,7 +227,8 @@ async function resources(provider: AutomationProvider, kind: 'source' | 'destina
     if (kind === 'destination') return [{ id: 'drafts', title: 'Gmail drafts — never sent' }];
     const response = await request('gmail', tokens, 'labels', assertActive);
     const data = z.object({ labels: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), name: z.string().min(1).max(500), type: z.enum(['system', 'user']) })).max(100) }).parse(response.value);
-    return data.labels.map((label) => ({ id: label.id, title: line(label.name, 500) || 'Untitled label' }));
+    return data.labels.filter((label) => !starredImport(id) || (label.id === 'STARRED' && label.type === 'system') || label.type === 'user')
+      .map((label) => ({ id: label.id, title: line(label.name, 500) || 'Untitled label' }));
   }
   const { value } = await request('hubspot', tokens, 'crm/v3/pipelines/deals', assertActive);
   return z.object({ results: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/), label: z.string().min(1).max(500), archived: z.boolean().optional() })).max(100) }).parse(value).results
@@ -231,7 +239,7 @@ export async function listAutomationResources(id: AutomationId, kind: 'source' |
   return safe(async () => {
     const provider = adapters[automationId.parse(id)][z.enum(['source', 'destination']).parse(kind) === 'source' ? 0 : 1];
     assertActive();
-    const result = z.array(resourceSchema).max(100).parse(await resources(provider, kind, tokens, assertActive));
+    const result = z.array(resourceSchema).max(100).parse(await resources(provider, kind, tokens, assertActive, id));
     assertActive();
     return result;
   });
@@ -239,10 +247,11 @@ export async function listAutomationResources(id: AutomationId, kind: 'source' |
 async function verify(id: AutomationId, selection: AutomationSelection, tokens: Tokens, assertActive: () => void) {
   automationId.parse(id); selectionSchema.parse(selection); assertActive();
   const [sourceProvider, destinationProvider] = adapters[id];
-  const source = (await resources(sourceProvider, 'source', tokens, assertActive)).find((resource) => sameId(sourceProvider, resource.id, selection.sourceId));
+  const source = (await resources(sourceProvider, 'source', tokens, assertActive, id)).find((resource) => sameId(sourceProvider, resource.id, selection.sourceId));
   if (!source) permissions(sourceProvider);
   const destination = (await resources(destinationProvider, 'destination', tokens, assertActive)).find((resource) => sameId(destinationProvider, resource.id, selection.destinationId));
   if (!destination) permissions(destinationProvider);
+  if (destinationProvider === 'asana' || destinationProvider === 'monday') await verifyTaskDestination(destinationProvider, selection.destinationId, tokens, assertActive);
   if (destinationProvider === 'notion') {
     const current = notionDestination(await notion(tokens, `pages/${pageIdSchema.parse(destination.id)}`, assertActive));
     if (!sameId('notion', current.id, destination.id)) permissions('notion');
@@ -350,7 +359,7 @@ async function candidates(id: AutomationId, selection: AutomationSelection, sour
     });
     return [proposed(id, selection, source.id, `Calendar prep ${selection.date} — ${line(source.title, 200)}`, `Calendar: ${source.title}\nDate: ${selection.date} (UTC)\n\n${agenda.join('\n') || 'No events on this day.'}\n\nBlank preparation questions — fill in yourself:\nWhat do I want to ask?\n\nWhat do I need to bring?\n\nNotes (not generated):\n`, source.url!)];
   }
-  if (id === 'gmail-notion-inbox') {
+  if (id === 'gmail-notion-inbox' || starredImport(id)) {
     const { value } = await request('gmail', tokens, `messages?labelIds=${encode(source.id)}&maxResults=10`, assertActive);
     const list = z.object({ messages: z.array(z.object({ id: gmailId })).max(10).optional(), resultSizeEstimate: z.number().int().nonnegative(), ...googlePaging }).parse(value);
     if (!list.messages && list.resultSizeEstimate !== 0) fail('Gmail returned an incomplete inbox listing.');
@@ -360,9 +369,18 @@ async function candidates(id: AutomationId, selection: AutomationSelection, sour
       const message = z.object({ id: gmailId, labelIds: z.array(z.string()).max(100), snippet: text, internalDate: z.string().regex(/^\d+$/), payload: z.object({ headers: z.array(z.object({ name: z.string(), value: text })).max(100) }) }).parse(response.value);
       if (message.id !== reference.id || !message.labelIds.includes(source.id)) permissions('gmail');
       // Headers are plain text, not HTML. Preserve real display-name/email pairs.
-      const header = (name: string) => (message.payload.headers.find((header) => header.name.toLowerCase() === name)?.value || '(not supplied)').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1000);
+      const normalizedHeader = (name: string) => (message.payload.headers.find((header) => header.name.toLowerCase() === name)?.value ?? '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim();
+      const header = (name: string) => normalizedHeader(name).slice(0, starredImport(id) ? 100_000 : 1000) || '(not supplied)';
       const url = `https://mail.google.com/mail/u/0/#all/${message.id}`;
-      result.push(proposed(id, selection, message.id, `Gmail ${message.id} — ${line(header('subject'), 200)}`, `Label: ${source.title}\nSubject: ${header('subject')}\nFrom: ${header('from')}\nTo: ${header('to')}\nDate header: ${header('date')}\nReceived timestamp (milliseconds): ${message.internalDate}\nSource: ${url}\n\nProvided snippet (not an inferred task list):\n${plain(message.snippet)}`, url));
+      const subject = header('subject') || '(not supplied)';
+      // Linear titles are literal header text, not an inferred task. Disclose the
+      // bounded fallback in the reviewed body, including missing/blank subjects.
+      const title = starredImport(id) ? `${subject.slice(0, 200)}${id === 'gmail-monday-items' ? ` [Gmail ${message.id}]` : ''}` : `Gmail ${message.id} — ${line(subject, 200)}`;
+      const titleNote = starredImport(id) ? `${id === 'gmail-asana-tasks' ? 'Task title' : id === 'gmail-monday-items' ? 'Item name' : 'Issue title'}: ${!normalizedHeader('subject') ? 'Missing subject fallback: (not supplied)' : subject.length > 200 ? 'Subject truncated to 200 characters' : 'Subject header (whitespace normalized)'}${id === 'gmail-monday-items' ? '; Gmail ID appended for reference; duplicates require the exact body marker' : ''}\n` : '';
+      const snippet = starredImport(id) ? message.snippet.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '') : plain(message.snippet);
+      const candidate = proposed(id, selection, message.id, title, `${titleNote}Label: ${source.title}\nSubject: ${subject}\nFrom: ${header('from')}\nTo: ${header('to')}\nDate header: ${header('date')}\nReceived timestamp (milliseconds): ${message.internalDate}\nSource: ${url}\n\nProvided snippet (not an inferred task list):\n${snippet}`, url);
+      if (id === 'gmail-monday-items' && candidate.body.length > 2000) fail('This message exceeds monday’s 2,000-character long-text limit. Narrow the selection; no content was truncated or written.');
+      result.push(candidate);
     }
     return result;
   }
@@ -392,9 +410,10 @@ function reviewed(id: AutomationId, selection: AutomationSelection, value: Autom
     if (extra.length || channel !== selection.sourceId || !inDay(new Date(Number(ts) * 1000).toISOString(), selection.date)) fail('The Slack source changed.');
     const url = new URL(item.sourceUrl);
     if (url.hostname !== 'app.slack.com' || !url.pathname.endsWith(`/thread/${channel}-${ts}`)) fail('The Slack source link changed.');
-  } else if (id === 'gmail-notion-inbox') {
+  } else if (id === 'gmail-notion-inbox' || starredImport(id)) {
     gmailId.parse(item.id);
-    if (item.sourceUrl !== `https://mail.google.com/mail/u/0/#all/${item.id}` || !item.title.includes(searchKey(id, selection, item))) fail('The Gmail source changed.');
+    if (item.sourceUrl !== `https://mail.google.com/mail/u/0/#all/${item.id}` || (id === 'gmail-notion-inbox' && !item.title.includes(searchKey(id, selection, item)))) fail('The Gmail source changed.');
+    if (id === 'gmail-monday-items' && !item.title.endsWith(` [Gmail ${item.id}]`)) fail('The atomic Gmail title marker changed.');
   } else if (id === 'hubspot-gmail-followup') {
     numericId.parse(item.id); emailSchema.parse(item.recipient);
   } else if (item.id !== selection.sourceId) fail('The selected daily source changed.');
@@ -403,6 +422,8 @@ function reviewed(id: AutomationId, selection: AutomationSelection, value: Autom
 }
 
 async function match(id: AutomationId, selection: AutomationSelection, item: AutomationItem, tokens: Tokens, assertActive: () => void): Promise<Resource | undefined> {
+  const taskProvider = adapters[id][1];
+  if (taskProvider === 'asana' || taskProvider === 'monday') return matchTask(taskProvider, selection.destinationId, item, tokens, assertActive);
   if (adapters[id][1] === 'notion') {
     const data = notionResults.parse(await notion(tokens, 'search', assertActive, jsonPost({ query: searchKey(id, selection, item), page_size: 100, filter: { property: 'object', value: 'page' } })));
     for (const candidate of data.results) {
@@ -417,7 +438,7 @@ async function match(id: AutomationId, selection: AutomationSelection, item: Aut
     }
     complete(data.has_more); return undefined;
   }
-  if (id === 'slack-linear-intake') {
+  if (adapters[id][1] === 'linear') {
     const issue = z.object({ id: z.string().uuid(), title: z.string().min(1).max(500), url: linkSchema.refine((url) => new URL(url).hostname === 'linear.app'), description: text.nullable(), team: z.object({ id: z.string().uuid() }), archivedAt: z.string().nullable() });
     const { value } = await request('linear', tokens, 'graphql', assertActive, jsonPost({
       query: 'query AutomationMatches($team: ID!, $marker: String!) { issues(first: 100, filter: { team: { id: { eq: $team } }, description: { contains: $marker } }) { nodes { id title url description team { id } archivedAt } pageInfo { hasNextPage } } }',
@@ -529,6 +550,8 @@ export async function createAutomationItem(id: AutomationId, selection: Automati
     const existing = await match(id, selection, item, tokens, assertActive);
     if (existing) { options?.onDuplicate?.(existing); return existing; }
     if (item.action !== 'create') fail('A previously matched item changed. Take a fresh preview before creating a replacement.');
+    const taskProvider = adapters[id][1];
+    if (taskProvider === 'asana' || taskProvider === 'monday') return createTask(taskProvider, selection.destinationId, item, tokens, assertActive);
     if (id === 'github-slack-digest' || id === 'calendar-notion-prep') {
       if (item.sourceUrl !== source.url) fail('The selected source link changed. Take a fresh preview.');
     }
@@ -543,10 +566,12 @@ export async function createAutomationItem(id: AutomationId, selection: Automati
       if (!page) fail('Notion did not confirm an active page in the approved destination. Check Notion before retrying.');
       return page;
     }
-    if (id === 'slack-linear-intake') {
-      const auth = await slackIdentity(tokens, assertActive);
-      const [channel, ts] = item.id.split(':');
-      if (item.sourceUrl !== slackUrl(auth.team_id, channel, ts)) fail('The approved Slack workspace link changed. Take a fresh preview.');
+    if (adapters[id][1] === 'linear') {
+      if (id === 'slack-linear-intake') {
+        const auth = await slackIdentity(tokens, assertActive);
+        const [channel, ts] = item.id.split(':');
+        if (item.sourceUrl !== slackUrl(auth.team_id, channel, ts)) fail('The approved Slack workspace link changed. Take a fresh preview.');
+      }
       const { value } = await request('linear', tokens, 'graphql', assertActive, jsonPost({
         query: 'mutation AutomationCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id title url team { id } description } } }',
         variables: { input: { teamId: z.string().uuid().parse(selection.destinationId), title: item.title, description: item.body } },

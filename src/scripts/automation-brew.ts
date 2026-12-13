@@ -1,11 +1,12 @@
 import { getAutomation } from '../utils/automation-catalog';
 import type { AutomationPlan } from '../utils/private-session';
 import type { Resource } from '../utils/automation-adapters';
+import { automationLink } from '../utils/automation-links';
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const potion = getAutomation(el('automation-desk').dataset.potionId!)!;
 const providers = [potion.sourceProvider, potion.destinationProvider];
-const names: Record<string, string> = { slack: 'Slack', github: 'GitHub', calendar: 'Google Calendar', gmail: 'Gmail', hubspot: 'HubSpot', linear: 'Linear', notion: 'Notion' };
+const names: Record<string, string> = { slack: 'Slack', github: 'GitHub', calendar: 'Google Calendar', gmail: 'Gmail', hubspot: 'HubSpot', linear: 'Linear', notion: 'Notion', asana: 'Asana', monday: 'monday.com' };
 const source = el<HTMLSelectElement>('source-resource');
 const destination = el<HTMLSelectElement>('destination-resource');
 const date = document.getElementById('brew-date') as HTMLInputElement | null;
@@ -26,7 +27,7 @@ let sessionTimer: ReturnType<typeof setTimeout> | undefined;
 const today = new Date();
 if (potion.defaultDate === 'tomorrow') today.setUTCDate(today.getUTCDate() + 1);
 const defaultDate = today.toISOString().slice(0, 10);
-if (date) date.value = defaultDate;
+if (date && potion.dateMode !== 'none') date.value = defaultDate;
 
 async function api<T>(action: string, body?: unknown): Promise<T> {
   const response = await fetch(`/api/private/automation/${potion.id}/${action}`, {
@@ -58,11 +59,17 @@ function clearResult() {
   result.hidden = true;
   for (const id of ['result-title', 'result-detail', 'result-destination', 'result-links']) el(id).replaceChildren();
 }
-function link(container: HTMLElement, resource: Resource, label: string) {
+function link(container: HTMLElement, resource: Resource, label: string, reviewedDestination?: Resource) {
   if (!resource.url) return;
   let url: URL;
   try { url = new URL(resource.url); } catch { return; }
-  if (url.protocol !== 'https:' || url.username || url.password || url.port || !['app.slack.com', 'github.com', 'calendar.google.com', 'mail.google.com', 'app.hubspot.com', 'linear.app', 'www.notion.so'].includes(url.hostname)) return;
+  if (!automationLink(resource.url)) return;
+  // The host policy alone is not account identity. Bind monday evidence to the
+  // server-reviewed destination's tenant, not just any *.monday.com account.
+  if (url.hostname.endsWith('.monday.com')) {
+    try { if (!reviewedDestination?.url || url.hostname !== new URL(reviewedDestination.url).hostname) return; }
+    catch { return; }
+  }
   const anchor = document.createElement('a');
   anchor.href = url.href; anchor.target = '_blank'; anchor.rel = 'noopener noreferrer';
   anchor.className = 'mt-2 inline-block break-words text-sm font-black text-[#9B4C31] underline underline-offset-4';
@@ -78,8 +85,8 @@ function renderPlan(snapshot: AutomationPlan) {
     li.append(heading);
     if (item.recipient) { const recipient = document.createElement('p'); recipient.className = 'mt-2 break-words text-sm font-bold'; recipient.textContent = `Draft recipient: ${item.recipient} — never sent`; li.append(recipient); }
     const body = document.createElement('pre'); body.className = 'mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs leading-6'; body.style.overflowWrap = 'anywhere'; body.textContent = item.body; li.append(body);
-    link(li, { id: item.id, title: item.title, url: item.sourceUrl }, 'Open source');
-    if (item.existing) { li.append(document.createElement('br')); link(li, item.existing, `Open matched item: ${item.existing.title}`); }
+    link(li, { id: item.id, title: item.title, url: item.sourceUrl }, 'Open source', snapshot.destination);
+    if (item.existing) { li.append(document.createElement('br')); link(li, item.existing, `Open matched item: ${item.existing.title}`, snapshot.destination); }
     items.append(li);
   }
   el('approval-label').textContent = `I approve up to ${creates} new ${potion.destinationProvider === 'gmail' ? 'drafts (never sent)' : 'items'}, with only the exact text${potion.destinationProvider === 'gmail' ? ' and recipients' : ''} shown here, inside “${snapshot.destination.title}”.`;
@@ -93,9 +100,9 @@ function renderResult(data: Partial<Result>, error?: string) {
   clearResult(); result.hidden = false;
   el('result-title').textContent = error ? 'A little pause in the potion.' : 'Your little wins have landed.';
   el('result-detail').textContent = `${error ? `${error} ` : ''}${typeof data.createdCount === 'number' ? `Confirmed: ${data.createdCount} created · ${data.skippedCount ?? 0} matched imports · ${data.issueCount ?? 0} reviewed. ` : ''}${data.connectionsRetained ? 'Connections stay ready for another brew. Take a fresh preview and approve again.' : 'Check your connection status before trying again.'}${error ? ' Check the destination for unconfirmed writes; nothing was rolled back.' : ''}`;
-  if (data.destination) link(el('result-destination'), data.destination, `Open destination: ${data.destination.title}`);
+  if (data.destination) link(el('result-destination'), data.destination, `Open destination: ${data.destination.title}`, data.destination);
   for (const [label, references] of [['Created', data.created ?? []], ['Matched', data.skipped ?? []]] as const) {
-    for (const resource of references) { const li = document.createElement('li'); const text = document.createElement('p'); text.textContent = `${label}: ${resource.title}`; text.className = 'break-words text-sm'; li.append(text); link(li, resource, 'Open item'); el('result-links').append(li); }
+    for (const resource of references) { const li = document.createElement('li'); const text = document.createElement('p'); text.textContent = `${label}: ${resource.title}`; text.className = 'break-words text-sm'; li.append(text); link(li, resource, 'Open item', data.destination ?? undefined); el('result-links').append(li); }
   }
   result.focus();
 }
@@ -134,7 +141,7 @@ previewButton.addEventListener('click', async () => {
   if (previewButton.disabled) return;
   const version = ++revision; busy = true; clearResult(); resetPlan('Gathering fresh source data and checking matches. No writes are being made…');
   try {
-    const data = await api<{ plan: AutomationPlan }>('preview', { sourceId: source.value, destinationId: destination.value, date: date?.value ?? defaultDate });
+    const data = await api<{ plan: AutomationPlan }>('preview', { sourceId: source.value, destinationId: destination.value, date: potion.dateMode === 'none' ? defaultDate : date!.value });
     if (version === revision) renderPlan(data.plan);
   } catch (error) { if (version === revision) el('preview-status').textContent = message(error); }
   finally { if (version === revision) { busy = false; controls(); } }

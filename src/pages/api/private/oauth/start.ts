@@ -1,9 +1,10 @@
 import type { APIRoute } from 'astro';
-import { createOAuthState, getOrCreatePrivateSession, secureCookiePart } from '../../../../utils/private-session';
+import { createOAuthState, getOrCreatePrivateSession, getOAuthStateChallenge, secureCookiePart } from '../../../../utils/private-session';
 import { getAutomation, hostedPath } from '../../../../utils/automation-catalog';
 import { getPrivateOAuthScopes, isPrivateProvider, oauthProviders } from '../../../../utils/private-oauth-errors';
 
 export const GET: APIRoute = ({ request, url }) => {
+  if (['provider', 'potion'].some((key) => url.searchParams.getAll(key).length > 1)) return new Response('Ambiguous OAuth request', { status: 400, headers: { 'Cache-Control': 'no-store' } });
   const provider = url.searchParams.get('provider');
   if (!isPrivateProvider(provider)) {
     return new Response(JSON.stringify({ error: 'Unsupported private provider' }), { status: 400, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -20,7 +21,7 @@ export const GET: APIRoute = ({ request, url }) => {
   let redirectBase: string;
   try {
     const base = new URL(process.env.OAUTH_REDIRECT_BASE || url.origin);
-    if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash || base.pathname !== '/') throw new Error();
+    if (!['https:', 'http:'].includes(base.protocol) || (base.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)) || base.username || base.password || base.search || base.hash || base.pathname !== '/') throw new Error();
     redirectBase = base.origin;
   } catch {
     return new Response('OAuth redirect origin is not configured correctly.', { status: 503, headers: { 'Cache-Control': 'no-store' } });
@@ -30,7 +31,7 @@ export const GET: APIRoute = ({ request, url }) => {
 
   const config = oauthProviders[provider];
   const clientId = process.env[`${config.env}_CLIENT_ID`];
-  if (!clientId) return new Response(JSON.stringify({ error: `${config.name} OAuth is not configured` }), { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+  if (!clientId || (['asana', 'monday'].includes(provider) && !process.env[`${config.env}_CLIENT_SECRET`])) return new Response(JSON.stringify({ error: `${config.name} OAuth is not configured` }), { status: 503, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   const authorize = new URL(config.authorize);
   authorize.searchParams.set('client_id', clientId);
   const scopes = getPrivateOAuthScopes(provider, returnTo);
@@ -55,6 +56,11 @@ export const GET: APIRoute = ({ request, url }) => {
     return new Response('Private connections are busy. Please try again later.', { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
   authorize.searchParams.set('redirect_uri', redirectUri);
+  const challenge = getOAuthStateChallenge(state, provider, session.id);
+  if (challenge) {
+    authorize.searchParams.set('code_challenge', challenge);
+    authorize.searchParams.set('code_challenge_method', 'S256');
+  }
   authorize.searchParams.set('response_type', 'code');
   authorize.searchParams.set('state', state);
   const response = new Response(null, { status: 302, headers: { Location: authorize.toString() } });

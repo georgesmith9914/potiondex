@@ -10,14 +10,16 @@ const issueId = 'eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee';
 const date = '2026-12-06';
 const ts = '1796518800.123456'; // 2026-12-06 01:00 UTC
 const tokens: Tokens = { slack: 'xoxp-user-token', github: 'github-user-token', calendar: 'calendar-user-token', gmail: 'gmail-user-token', hubspot: 'hubspot-user-token', notion: 'notion-user-token', linear: 'linear-user-token' };
-const selections: Record<AutomationId, AutomationSelection> = {
+// Original six fixtures stay unchanged; task-providers covers the two task APIs.
+const selections: Record<Exclude<AutomationId, 'gmail-asana-tasks' | 'gmail-monday-items'>, AutomationSelection> = {
   'slack-linear-intake': { sourceId: 'C123', destinationId: team, date },
   'github-slack-digest': { sourceId: '42', destinationId: 'C456', date },
   'calendar-notion-prep': { sourceId: 'primary@example.com', destinationId: parent, date },
   'gmail-notion-inbox': { sourceId: 'INBOX', destinationId: parent, date },
   'hubspot-gmail-followup': { sourceId: 'default', destinationId: 'drafts', date },
+  'gmail-linear-tasks': { sourceId: 'STARRED', destinationId: team, date },
 };
-const ids = Object.keys(selections) as AutomationId[];
+const ids = Object.keys(selections) as Array<keyof typeof selections>;
 const json = (value: unknown, status = 200, headers: HeadersInit = {}) => new Response(JSON.stringify(value), { status, headers });
 const page = (id = parent, parentId = otherParent, extra: Record<string, unknown> = {}) => ({
   object: 'page', id, archived: false, in_trash: false, parent: { type: 'page_id', page_id: parentId },
@@ -67,9 +69,9 @@ function providerMock(intercept?: Interceptor) {
     }
     if (url.hostname === 'gmail.googleapis.com') {
       if (path.endsWith('/profile')) return json({ emailAddress: 'owner@example.com' });
-      if (path.endsWith('/labels')) return json({ labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, { id: 'Label_1', name: 'Important receipts', type: 'user' }] });
+      if (path.endsWith('/labels')) return json({ labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, { id: 'STARRED', name: 'STARRED', type: 'system' }, { id: 'Label_1', name: 'Important receipts', type: 'user' }] });
       if (path.endsWith('/messages')) return json({ messages: [{ id: '18cabc123' }], resultSizeEstimate: 1 });
-      if (path.endsWith('/messages/18cabc123')) return json({ id: '18cabc123', labelIds: ['INBOX', 'Label_1'], internalDate: '1796518800000', snippet: 'Please review the attached invoice.', payload: { headers: [{ name: 'Subject', value: 'Invoice — café' }, { name: 'From', value: 'Vendor <vendor@example.com>' }, { name: 'To', value: 'owner@example.com' }, { name: 'Date', value: 'Sun, 6 Dec 2026 01:00:00 +0000' }] } });
+      if (path.endsWith('/messages/18cabc123')) return json({ id: '18cabc123', labelIds: ['INBOX', 'STARRED', 'Label_1'], internalDate: '1796518800000', snippet: 'Please review the attached invoice.', payload: { headers: [{ name: 'Subject', value: 'Invoice — café' }, { name: 'From', value: 'Vendor <vendor@example.com>' }, { name: 'To', value: 'owner@example.com' }, { name: 'Date', value: 'Sun, 6 Dec 2026 01:00:00 +0000' }] } });
       if (path.endsWith('/drafts') && init.method === 'POST') return json({ id: 'r123', message: { id: '18cd123', threadId: '18cd123', labelIds: ['DRAFT'] } });
       if (path.endsWith('/drafts')) return json({ drafts: [], resultSizeEstimate: 0 });
     }
@@ -89,7 +91,7 @@ function providerMock(intercept?: Interceptor) {
 const posts = (fetch: ReturnType<typeof providerMock>) => fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => ({ url: String(url), body: JSON.parse(String(init?.body)) }));
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-describe('five deterministic hosted adapters', () => {
+describe('six deterministic hosted adapters', () => {
   it.each(ids)('%s lists authorized choices, previews, and writes successfully', async (id) => {
     const fetch = providerMock();
     const selection = selections[id];
@@ -191,6 +193,77 @@ describe('five deterministic hosted adapters', () => {
   });
 });
 
+describe('Starred → Started provider contracts', () => {
+  const id = 'gmail-linear-tasks';
+  const selection = selections[id];
+  it('offers only actual STARRED/user labels, without narrowing the original Gmail inbox flow', async () => {
+    providerMock();
+    expect((await listAutomationResources(id, 'source', tokens)).map((item) => item.id)).toEqual(['STARRED', 'Label_1']);
+    expect((await listAutomationResources('gmail-notion-inbox', 'source', tokens)).map((item) => item.id)).toContain('INBOX');
+    await expect(previewAutomation(id, { ...selection, sourceId: 'INBOX' }, tokens, () => {})).rejects.toThrow('Gmail access');
+    await expect(previewAutomation(id, { ...selection, sourceId: 'Label_fake' }, tokens, () => {})).rejects.toThrow('Gmail access');
+  });
+  it.each(['STARRED', 'Label_1'])('reads at most ten %s messages with metadata only, preserves facts and date-independent markers', async (sourceId) => {
+    const fetch = providerMock();
+    const selected = { ...selection, sourceId };
+    const [item] = await previewAutomation(id, selected, tokens, () => {});
+    expect(item.title).toBe('Invoice — café');
+    expect(item.body).toContain('From: Vendor <vendor@example.com>');
+    expect(item.body).toContain('To: owner@example.com');
+    expect(item.body).toContain('Received timestamp (milliseconds): 1796518800000');
+    expect(item.body).toContain('Provided snippet (not an inferred task list):\nPlease review the attached invoice.');
+    expect(item.marker).toBe('PotionDex gmail-linear-tasks: 18cabc123');
+    const [later] = await previewAutomation(id, { ...selected, date: '2027-01-01' }, tokens, () => {});
+    expect(later).toEqual(item);
+    const reads = fetch.mock.calls.filter(([url]) => String(url).includes('gmail.googleapis.com')).map(([url]) => new URL(String(url)));
+    expect(reads.find((url) => url.pathname.endsWith('/messages'))?.searchParams.toString()).toBe(`labelIds=${sourceId}&maxResults=10`);
+    expect(reads.find((url) => url.pathname.endsWith('/18cabc123'))?.searchParams.get('format')).toBe('metadata');
+    fetch.mockClear();
+    await createAutomationItem(id, selected, item, tokens, () => {});
+    expect(posts(fetch).find((request) => request.body.query?.includes('AutomationCreate'))?.body.variables.input).toEqual({ teamId: team, title: item.title, description: item.body });
+    expect(fetch.mock.calls.some(([url]) => /\/messages|\/drafts|\/send|\/modify/.test(new URL(String(url)).pathname))).toBe(false);
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes('gmail.googleapis.com')).every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+  });
+  it.each(['removed-label', 'wrong-id', 'missing-labels', 'too-many', 'duplicate-ids'])('fails closed on %s source responses', async (kind) => {
+    providerMock((url) => {
+      if (url.pathname.endsWith('/messages') && ['too-many', 'duplicate-ids'].includes(kind)) return json({ messages: Array.from({ length: kind === 'too-many' ? 11 : 2 }, () => ({ id: '18cabc123' })), resultSizeEstimate: 11 });
+      if (url.pathname.endsWith('/messages/18cabc123') && !['too-many', 'duplicate-ids'].includes(kind)) return json({ id: kind === 'wrong-id' ? 'abcdef' : '18cabc123', ...(kind === 'missing-labels' ? {} : { labelIds: ['INBOX'] }), internalDate: '1796518800000', snippet: 'Actual snippet', payload: { headers: [] } });
+    });
+    await expect(previewAutomation(id, selection, tokens, () => {})).rejects.toThrow();
+  });
+  it.each(['', '   ', 'x'.repeat(250), 'x'.repeat(1200)])('discloses missing or truncated subject titles without inventing actions (%j)', async (subject) => {
+    providerMock((url) => url.pathname.endsWith('/messages/18cabc123') ? json({ id: '18cabc123', labelIds: ['STARRED'], internalDate: '1796518800000', snippet: '', payload: { headers: [{ name: 'Subject', value: subject }] } }) : undefined);
+    const [item] = await previewAutomation(id, selection, tokens, () => {});
+    expect(item.title).toBe(subject.trim() ? subject.slice(0, 200) : '(not supplied)');
+    expect(item.body).toContain(subject.trim() ? 'Subject truncated to 200 characters' : 'Missing subject fallback');
+    expect(item.body).toContain(`Subject: ${subject.trim() || '(not supplied)'}`);
+    expect(item.body).toContain('From: (not supplied)');
+  });
+  it.each(['(not supplied)', 'Review <proposal> & later'])('preserves literal header/snippet text and does not misreport an actual subject as missing (%s)', async (subject) => {
+    providerMock((url) => url.pathname.endsWith('/messages/18cabc123') ? json({ id: '18cabc123', labelIds: ['STARRED'], internalDate: '1796518800000', snippet: 'Review <proposal> & later', payload: { headers: [{ name: 'Subject', value: subject }] } }) : undefined);
+    const [item] = await previewAutomation(id, selection, tokens, () => {});
+    expect(item.title).toBe(subject);
+    expect(item.body).toContain('Issue title: Subject header (whitespace normalized)');
+    expect(item.body).toContain('Provided snippet (not an inferred task list):\nReview <proposal> & later');
+  });
+  it.each(['team', 'marker'])('rejects a created Linear issue with an unconfirmed %s', async (change) => {
+    providerMock(); const [item] = await previewAutomation(id, selection, tokens, () => {});
+    providerMock((_url, _init, body) => body?.query?.includes('AutomationCreate') ? json({ data: { issueCreate: { success: true, issue: { id: issueId, title: item.title, url: 'https://linear.app/acme/issue/PRD-1', team: { id: change === 'team' ? otherParent : team }, description: change === 'marker' ? `${item.marker}-extra` : item.body } } } }) : undefined);
+    await expect(createAutomationItem(id, selection, item, tokens, () => {})).rejects.toThrow('approved team and source marker');
+  });
+  it('notifies race duplicates and never replaces reviewed Skips or writes on expired activity', async () => {
+    providerMock(); const [item] = await previewAutomation(id, selection, tokens, () => {});
+    const fetch = providerMock((_url, _init, body) => body?.query?.includes('AutomationMatches') ? json({ data: { issues: { nodes: [{ id: issueId, title: item.title, url: 'https://linear.app/acme/issue/PRD-1', team: { id: team }, archivedAt: null, description: item.body }], pageInfo: { hasNextPage: false } } } }) : undefined);
+    const onDuplicate = vi.fn();
+    expect(await createAutomationItem(id, selection, item, tokens, () => {}, { onDuplicate })).toMatchObject({ id: issueId });
+    expect(onDuplicate).toHaveBeenCalledOnce();
+    expect(posts(fetch).some((request) => request.body.query?.includes('AutomationCreate'))).toBe(false);
+    providerMock();
+    await expect(createAutomationItem(id, selection, { ...item, action: 'skip' }, tokens, () => {})).rejects.toThrow('previously matched');
+    await expect(createAutomationItem(id, selection, item, tokens, () => { throw new Error('expired'); })).rejects.toThrow();
+  });
+});
+
 describe('exact destination-scoped duplicate evidence and write rechecks', () => {
   it.each(ids)('%s marks matching preview items Skip with verified resource evidence', async (id) => {
     providerMock(); const [original] = await previewAutomation(id, selections[id], tokens, () => {});
@@ -240,8 +313,8 @@ describe('exact destination-scoped duplicate evidence and write rechecks', () =>
     expect(await findAutomationMatch(id, selections[id], item, tokens, () => {})).toBeUndefined();
   });
 
-  it('Linear match requires the authorized team and an exact description marker line', async () => {
-    providerMock(); const id = 'slack-linear-intake'; const [item] = await previewAutomation(id, selections[id], tokens, () => {});
+  it.each(['slack-linear-intake', 'gmail-linear-tasks'] as const)('%s Linear match requires the authorized team and an exact description marker line', async (id) => {
+    providerMock(); const [item] = await previewAutomation(id, selections[id], tokens, () => {});
     const issue = (description: string, teamId = team) => ({ id: issueId, title: 'Imported message', url: 'https://linear.app/acme/issue/PRD-1', description, team: { id: teamId }, archivedAt: null });
     const fetch = providerMock((url, _, body) => {
       if (url.hostname === 'api.linear.app' && body.query.includes('AutomationMatches')) {
@@ -416,7 +489,7 @@ describe('fail-closed validation, authorization, and provider errors', () => {
       if (url.pathname.endsWith('/conversations.history') && id === 'slack-linear-intake') return json({ ok: true, has_more: false, messages: [{ type: 'message', ts: 'BAD', text: 'PRIVATE' }] });
       if (url.pathname === '/search/issues' && id === 'github-slack-digest') return json({ items: [{ number: 'BAD' }], total_count: 1, incomplete_results: false });
       if (url.pathname.endsWith('/events') && id === 'calendar-notion-prep') return json({ items: [{ id: 'event', status: 'confirmed' }] });
-      if (url.pathname.endsWith('/messages/18cabc123') && id === 'gmail-notion-inbox') return json({ id: '18cabc123', snippet: 'PRIVATE' });
+      if (url.pathname.endsWith('/messages/18cabc123') && ['gmail-notion-inbox', 'gmail-linear-tasks'].includes(id)) return json({ id: '18cabc123', snippet: 'PRIVATE' });
       if (url.pathname.endsWith('/deals/search') && id === 'hubspot-gmail-followup') return json({ results: [{ id: '123', properties: {} }], total: 1 });
     });
     await expect(previewAutomation(id, selections[id], tokens, () => {})).rejects.not.toThrow('PRIVATE');

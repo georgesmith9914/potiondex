@@ -2,8 +2,9 @@ import type { BrewPlan } from './private-plan';
 import type { AutomationItem } from './automation-adapters';
 import { automations, hostedPath } from './automation-catalog';
 import { getPrivateOAuthScopes } from './private-oauth-errors';
+import { createHash, randomBytes } from 'node:crypto';
 
-export type PrivateProvider = 'slack' | 'github' | 'calendar' | 'gmail' | 'hubspot' | 'linear' | 'notion';
+export type PrivateProvider = 'slack' | 'github' | 'calendar' | 'gmail' | 'hubspot' | 'linear' | 'notion' | 'asana' | 'monday';
 
 // Structural contract until the owning workflow introduces automation-plan.ts.
 export type AutomationPlan = {
@@ -35,6 +36,7 @@ type OAuthState = {
   expiresAt: number;
   returnTo: string;
   requestedScopes: string[];
+  verifier?: string;
 };
 
 const SESSION_TTL_MS = 20 * 60 * 1000;
@@ -135,13 +137,27 @@ export function createOAuthState(provider: PrivateProvider, sessionId: string, n
       (automation.sourceProvider === provider || automation.destinationProvider === provider));
   if (!validPath) throw new Error('Unsupported OAuth return path');
   const memory = getMemory();
+  const session = memory.sessions.get(sessionId);
+  if (!session || session.running) throw new Error('OAuth requires a live idle session');
   for (const [key, pending] of memory.states) {
     if (pending.sessionId === sessionId && pending.provider === provider) memory.states.delete(key);
   }
   if (memory.states.size >= MAX_STATES) throw new Error('OAuth is busy. Please try again later.');
   const state = crypto.randomUUID();
-  getMemory().states.set(state, { provider, sessionId, expiresAt: now + STATE_TTL_MS, returnTo, requestedScopes: getPrivateOAuthScopes(provider, returnTo) });
+  getMemory().states.set(state, { provider, sessionId, expiresAt: now + STATE_TTL_MS, returnTo, requestedScopes: getPrivateOAuthScopes(provider, returnTo),
+    ...(['asana', 'monday'].includes(provider) ? { verifier: randomBytes(32).toString('base64url') } : {}) });
   return state;
+}
+
+// Server-only RAM. Never put the verifier in a cookie, URL, log or response.
+export function getOAuthStateVerifier(state: string, provider: PrivateProvider, sessionId: string, now = Date.now()) {
+  purgeExpiredPrivateMemory(now);
+  const pending = getMemory().states.get(state);
+  return pending?.sessionId === sessionId && pending.provider === provider ? pending.verifier : undefined;
+}
+export function getOAuthStateChallenge(state: string, provider: PrivateProvider, sessionId: string) {
+  const verifier = getOAuthStateVerifier(state, provider, sessionId);
+  return verifier ? createHash('sha256').update(verifier).digest('base64url') : undefined;
 }
 
 export function getOAuthStateRequestedScopes(state: string, sessionId: string, now = Date.now()) {
@@ -178,7 +194,7 @@ export function consumeOAuthState(state: string, provider: PrivateProvider, sess
 export function setProviderToken(sessionId: string, provider: PrivateProvider, token: string, now = Date.now(), grant?: { expiresAt?: number; scopes?: string[] }) {
   purgeExpiredPrivateMemory(now);
   const session = getMemory().sessions.get(sessionId);
-  if (!session || session.running || !token.trim() || (grant?.expiresAt !== undefined && (!Number.isFinite(grant.expiresAt) || grant.expiresAt <= now))) return false;
+  if (!session || session.running || token.length > 16_000 || !/^[^\s\x00-\x1f\x7f]+$/.test(token) || (grant?.expiresAt !== undefined && (!Number.isFinite(grant.expiresAt) || grant.expiresAt <= now))) return false;
   session.providers[provider] = token;
   delete session.providerExpiresAt?.[provider];
   delete session.providerScopes?.[provider];

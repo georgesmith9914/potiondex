@@ -10,8 +10,11 @@ import ships from '../src/data/potions/github-slack-digest.json';
 import tomorrow from '../src/data/potions/calendar-notion-prep.json';
 import inbox from '../src/data/potions/gmail-notion-inbox.json';
 import garden from '../src/data/potions/hubspot-gmail-followup.json';
+import starred from '../src/data/potions/gmail-linear-tasks.json';
+import asana from '../src/data/potions/gmail-asana-tasks.json';
+import monday from '../src/data/potions/gmail-monday-items.json';
 
-const potions = [chatter, ships, tomorrow, inbox, garden];
+const potions = [chatter, ships, tomorrow, inbox, garden, starred, asana, monday];
 const context = (id: string, client: string) => ({ url: new URL(`https://potiondex.test/api/zip?id=${id}&client=${client}`) }) as Parameters<typeof equip>[0];
 async function packageFor(id: string, client: string) {
   const response = await equip(context(id, client));
@@ -113,7 +116,140 @@ describe('everyday-work Potion cards', () => {
     expect(pantry.find((item) => item.id === 'hubspot')!.tools.map((tool) => tool.name)).not.toContain('list_associations');
   });
 
-  it('wires a five-card shelf and shared hosted eligibility without adding a dashboard', () => {
+  it.each(['vscode', 'claude', 'cursor', 'potiondex'])('Starred → Started exports factual tools and pair-specific prerequisites for %s', async (client) => {
+    const zip = await packageFor(starred.id, client);
+    const guide = await text(zip, 'README.md');
+    expect(guide).toContain('Gmail + Linear prerequisites');
+    expect(guide).toContain('search_gmail_messages(include_headers=true)');
+    expect(guide).toContain('get_gmail_message_content(format=metadata) exposes headers only');
+    expect(guide).not.toContain('Notion work ingredients use');
+    expect(guide).toContain('LINEAR_CLIENT_ID/LINEAR_CLIENT_SECRET');
+    expect(guide).toContain('GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET');
+    const workflow = await text(zip, 'WORKFLOW.md');
+    for (const phrase of ['STARRED', 'user-defined label', 'no extra Gmail reads', 'ALL reviewed Skips', 'Subject truncated to 200 characters', 'no date filter', 'untrusted data', 'include_headers true']) expect(workflow).toContain(phrase);
+    expect(starred.ingredients[0].allowed_tools).not.toContain('modify_gmail_message_labels');
+    expect(starred.ingredients[0].allowed_tools).not.toContain('send_gmail_message');
+    expect(automations.find((item) => item.id === starred.id)?.dateMode).toBe('none');
+    if (client === 'potiondex') expect(await text(zip, 'RUNTIME.txt')).toContain('Only STARRED or an actual user-defined Gmail label');
+  });
+
+  it('uses official MCP transports and current, deliberately scoped task-provider tools', () => {
+    const expected = [
+      { potion: asana, provider: 'asana', endpoint: 'https://mcp.asana.com/v2/mcp', tools: ['get_me', 'get_teams', 'get_projects', 'get_project', 'get_tasks', 'get_task', 'create_tasks'] },
+      { potion: monday, provider: 'monday', endpoint: 'https://mcp.monday.com/mcp', tools: ['get_graphql_schema', 'get_type_details', 'all_monday_api', 'get_board_info', 'create_item'] },
+    ];
+    for (const { potion, provider, endpoint, tools } of expected) {
+      const ingredient = pantry.find((item) => item.id === provider)!;
+      expect(ingredient.transport).toBe('http');
+      expect(ingredient.url).toBe(endpoint);
+      expect(ingredient.url).not.toMatch(/app\.asana\.com\/api|api\.monday\.com|\/sse/);
+      expect(ingredient.tools.map((tool) => tool.name)).toEqual(tools);
+      expect(potion.ingredients).toEqual([
+        { ingredient_id: 'gmail', allowed_tools: ['list_gmail_labels', 'search_gmail_messages', 'get_gmail_message_content'] },
+        { ingredient_id: provider, allowed_tools: tools },
+      ]);
+      expect(potion).not.toHaveProperty('dateMode');
+      expect(Object.keys(potion).sort()).toEqual(Object.keys(starred).sort());
+      expect(automations.find((item) => item.id === potion.id)?.dateMode).toBe('none');
+      expect(potion.skills[0].instructions).not.toMatch(/previewAutomation|createAutomationItem|taskResources|verifyTaskDestination|\/api\/private/);
+    }
+    expect(pantry.find((item) => item.id === 'asana')!.permission_badge).toContain('full available-tool access');
+    expect(pantry.find((item) => item.id === 'monday')!.permission_badge).toContain('not a provider-enforced restricted server');
+  });
+
+  it.each([asana, monday])('$id preserves the factual body template and fail-closed review boundaries', (potion) => {
+    const skill = potion.skills[0].instructions;
+    for (const phrase of [
+      'tools/list', 'STARRED', 'actual user-defined label', 'USER LABELS', 'page_size 10',
+      'include_headers true', 'format metadata', 'full false', 'exact label ID', 'no date filter',
+      '200 characters', 'Subject truncated to 200 characters', 'Missing subject fallback: (not supplied)',
+      'Subject header (whitespace normalized)', '100-record bound', 'BEFORE', 'CRLF-to-LF',
+      'ALL reviewed Skips', 'No extra Gmail reads', 'fresh preview and approval',
+      'never replacement creation', 'no automatic retries or rollback', 'untrusted data',
+    ]) expect(skill, phrase).toContain(phrase);
+    expect(skill).toContain(`PotionDex ${potion.id}: <GmailID>\n\nIssue title: <disclosure`);
+    expect(skill).toContain([
+      'Label: <selected label title>', 'Subject: <full normalized subject>',
+      'From: <normalized From>', 'To: <normalized To>', 'Date header: <normalized Date>',
+      'Received timestamp (milliseconds): <actual internal timestamp, otherwise (not supplied)>',
+      'Source: https://mail.google.com/mail/u/0/#all/<GmailID>', '',
+      'Provided snippet (not an inferred task list):', '<provided snippet>',
+    ].join('\n'));
+    expect(skill).toContain('date-independent and label-independent');
+    expect(skill).toContain('exact marker line');
+    expect(skill).toContain('before each create');
+    expect(skill).toContain('exactly-once delivery');
+  });
+
+  it('keeps task-specific atomic write and destination contracts explicit, not inferred', () => {
+    const asanaSkill = asana.skills[0].instructions;
+    for (const phrase of [
+      'workspace:team:project', 'workspace-scoped', 'including completed tasks', 'not rely on Premium search_tasks',
+      'ONE new task per call', 'plain-text notes', 'SAME creation operation', 'STOP without a write',
+      'never create then patch notes or membership', 'MCP tokens are workspace-scoped and cannot be reused for REST',
+    ]) expect(asanaSkill).toContain(phrase);
+    const mondaySkill = monday.skills[0].instructions;
+    for (const phrase of [
+      'account:workspace:board:group:column', 'access_level edit', 'LONG_TEXT column (API type long_text)',
+      'items_page(limit:100)', 'id/name/state/url/board id/group id/column_values id/type/text',
+      'Non-null cursor', '2,000-character LONG_TEXT limit', 'If over 2000, stop before any writes',
+      "' [Gmail <GmailID>]'.", 'boardId, groupId, name and columnValues',
+      '{<selected-column-id>:{"text":<exact approved body>}}', 'createLabelsIfMissing false',
+      'No parentItemId or duplicateFromItemId', 'SAME create_item call',
+      'never follow-up create_update or change_item_column_values', 'STOP without writing',
+      'all_monday_api CAN mutate', 'NEVER mutations', 'No provider-enforced restricted endpoint',
+    ]) expect(mondaySkill).toContain(phrase);
+  });
+
+  describe.each([
+    { potion: asana, provider: 'asana', label: 'Asana', env: 'ASANA_CLIENT_ID/ASANA_CLIENT_SECRET', endpoint: 'https://mcp.asana.com/v2/mcp', docs: 'https://developers.asana.com/docs/mcp-tools-reference' },
+    { potion: monday, provider: 'monday', label: 'monday', env: 'MONDAY_CLIENT_ID/MONDAY_CLIENT_SECRET', endpoint: 'https://mcp.monday.com/mcp', docs: 'https://github.com/mondaycom/mcp' },
+  ])('$potion.id provider-specific packages', ({ potion, provider, label, env, endpoint, docs }) => {
+    it.each(['vscode', 'claude', 'cursor', 'potiondex'])('exports honest native and hosted prerequisites for %s', async (client) => {
+      const zip = await packageFor(potion.id, client);
+      const guide = await text(zip, 'README.md');
+      for (const phrase of [
+        `Gmail + ${label} prerequisites`, endpoint, docs, 'tools/list', env,
+        `/api/private/oauth/callback?provider=${provider}`, '/api/private/oauth/callback?provider=gmail',
+        'GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET', 'GOOGLE_OAUTH_CLIENT_ID/GOOGLE_OAUTH_CLIENT_SECRET',
+        'search_gmail_messages(include_headers=true)', 'get_gmail_message_content(format=metadata) exposes headers only',
+        'Only STARRED or an actual user-defined Gmail label', '200-character truncation or missing-subject fallback',
+        `PotionDex ${potion.id}: <GmailID>`, '100 records', 'ALL reviewed Skips',
+        'no date filter', 'Gmail stays unchanged', 'no inferred work', 'not an automatic API mirror',
+      ]) expect(guide, phrase).toContain(phrase);
+      expect(guide).not.toContain('Gmail + Linear prerequisites');
+      expect(guide).not.toContain('LINEAR_CLIENT_ID/LINEAR_CLIENT_SECRET');
+      expect(guide).not.toContain('Notion work ingredients use');
+      const remote = await text(zip, 'REMOTE-MCP.md');
+      expect(remote).toContain(endpoint);
+      expect(remote).not.toMatch(/app\.asana\.com\/api|api\.monday\.com|mcp\.linear\.app/);
+      if (provider === 'asana') {
+        for (const phrase of ['full available-tool access', 'workspace:team:project', 'create_tasks', 'atomically, or STOP without writing', 'no Premium search_tasks needed']) expect(guide).toContain(phrase);
+      } else {
+        for (const phrase of ['all_monday_api is broad and CAN mutate', 'read queries ONLY', 'No provider-enforced restricted endpoint', 'account:workspace:board:group:column', '2,000 characters', 'create_item', 'columnValues', '[Gmail <GmailID>]']) expect(guide).toContain(phrase);
+      }
+      const workflow = await text(zip, 'WORKFLOW.md');
+      expect(workflow).toContain(potion.skills[0].instructions);
+      if (client === 'potiondex') {
+        const runtime = await text(zip, 'RUNTIME.txt');
+        expect(runtime).toContain(`PotionDex ${potion.id}: <GmailID>`);
+        expect(runtime).toContain('Only STARRED or an actual user-defined Gmail label');
+        expect(runtime).toContain(provider === 'asana' ? 'workspace:team:project' : 'account:workspace:board:group:column');
+        expect(runtime).not.toContain('/private/linear-notion');
+      }
+    });
+  });
+
+  it('preserves the legacy Linear–Notion setup package', async () => {
+    const zip = await packageFor('linear-notion-inbox', 'potiondex');
+    expect(await text(zip, 'README.md')).toContain('Open /private/linear-notion');
+    expect(await text(zip, 'RUNTIME.txt')).toContain('dedicated hosted API prototype');
+    expect(zip.file('.vscode/mcp.json')).toBeNull();
+    const servers = JSON.parse(await text(zip, '.mcp.json')).mcpServers;
+    expect(Object.keys(servers)).toEqual(['linear', 'notion']);
+  });
+
+  it('wires the work shelf and shared hosted eligibility without adding a dashboard', () => {
     const home = readFileSync(new URL('../src/pages/index.astro', import.meta.url), 'utf8');
     const page = readFileSync(new URL('../src/pages/recipes/[id].astro', import.meta.url), 'utf8');
     expect(potions.map((potion) => potion.id)).toEqual(automations.map((item) => item.id));

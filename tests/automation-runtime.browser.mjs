@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { readdir, readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 // No accounts, provider navigation, inherited operator credentials, or developer server.
@@ -9,14 +10,18 @@ const flows = [
   { id: 'slack-linear-intake', source: 'slack', destination: 'linear' },
   { id: 'github-slack-digest', source: 'github', destination: 'slack' },
   { id: 'calendar-notion-prep', source: 'calendar', destination: 'notion' },
-  { id: 'gmail-notion-inbox', source: 'gmail', destination: 'notion' },
+  { id: 'gmail-notion-inbox', source: 'gmail', destination: 'notion', dateMode: 'none' },
   { id: 'hubspot-gmail-followup', source: 'hubspot', destination: 'gmail' },
+  { id: 'gmail-linear-tasks', source: 'gmail', destination: 'linear', dateMode: 'none' },
+  { id: 'gmail-asana-tasks', source: 'gmail', destination: 'asana', dateMode: 'none', icon: '🪷' },
+  { id: 'gmail-monday-items', source: 'gmail', destination: 'monday', dateMode: 'none', icon: '📋' },
 ];
 const providerUrls = {
   slack: 'https://app.slack.com/client/T123/C123', linear: 'https://linear.app/team/TEST',
   github: 'https://github.com/example/repository', calendar: 'https://calendar.google.com/calendar/u/0/r',
   notion: 'https://www.notion.so/aaaaaaaaaaaa4aaaaaaaaaaaaaaaaaaa',
   gmail: 'https://mail.google.com/mail/u/0/#drafts', hubspot: 'https://app.hubspot.com/contacts/123/deals',
+  asana: 'https://app.asana.com/0/30/list', monday: 'https://tenant.monday.com/boards/30',
 };
 const probe = createServer();
 await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
@@ -24,14 +29,14 @@ const port = probe.address().port;
 await new Promise((resolve) => probe.close(resolve));
 const base = `http://127.0.0.1:${port}`;
 const env = { ...process.env, HOST: '127.0.0.1', PORT: String(port), OAUTH_REDIRECT_BASE: base };
-for (const prefix of ['SLACK', 'LINEAR', 'NOTION', 'GITHUB_OAUTH', 'GOOGLE', 'HUBSPOT']) {
+for (const prefix of ['SLACK', 'LINEAR', 'NOTION', 'GITHUB_OAUTH', 'GOOGLE', 'HUBSPOT', 'ASANA', 'MONDAY']) {
   env[`${prefix}_CLIENT_ID`] = ''; env[`${prefix}_CLIENT_SECRET`] = '';
 }
 env.GITHUB_TOKEN = '';
 const server = spawn(process.execPath, ['dist/server/entry.mjs'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let browser;
 const failures = [];
-const watchdog = setTimeout(() => { server.kill(); console.error('Automation browser suite exceeded 180 seconds'); process.exit(1); }, 180_000);
+const watchdog = setTimeout(() => { server.kill(); console.error('Automation browser suite exceeded 240 seconds'); process.exit(1); }, 240_000);
 
 async function context() {
   const ctx = await browser.newContext();
@@ -50,7 +55,7 @@ async function storageEmpty(page) {
   assert.deepEqual(await page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length })), { local: 0, session: 0 });
 }
 async function noPrivateText(page, privateText, scenario) {
-  // Collect privacy regressions so all five independent flows still get exercised.
+  // Collect privacy regressions so all independent flows still get exercised.
   // The final assertion fails the suite; this is not an expected-failure exemption.
   if ((await page.locator('#automation-desk').textContent()).includes(privateText)) {
     failures.push(`${scenario}: private text retained in DOM (${await page.locator('#approval-label').textContent()})`);
@@ -74,6 +79,8 @@ async function fixture(flow, label, mode = 'normal') {
   await page.clock.install({ time: new Date('2026-12-06T12:00:00Z') });
   const source = { id: `${label}-source`, title: `${label} private source`, url: providerUrls[flow.source] };
   const destination = { id: `${label}-destination`, title: `${label} private destination`, url: providerUrls[flow.destination] };
+  const existingUrl = flow.destination === 'asana' ? 'https://app.asana.com/0/30/40' : flow.destination === 'monday' ? 'https://tenant.monday.com/boards/30/pulses/40' : destination.url;
+  const createdUrl = flow.destination === 'asana' ? 'https://app.asana.com/0/30/41' : flow.destination === 'monday' ? 'https://tenant.monday.com/boards/30/pulses/41' : destination.url;
   const scriptText = `<script>window.privateLeak = true</script><img src=x onerror="window.privateLeak=true"> ${label}`;
   const recipient = 'reviewed.contact@example.test';
   const calls = [];
@@ -112,12 +119,12 @@ async function fixture(flow, label, mode = 'normal') {
           data = { resources: [resource, { ...resource, id: `${resource.id}-other`, title: `${label} other ${kind}` }] };
         } else if (action === 'preview') {
           assert.equal(req.method(), 'POST');
-          assert.deepEqual(body, { sourceId: await page.locator('#source-resource').inputValue(), destinationId: await page.locator('#destination-resource').inputValue(), date: flow.id === 'gmail-notion-inbox' ? '2026-12-06' : await page.locator('#brew-date').inputValue() });
+          assert.deepEqual(body, { sourceId: await page.locator('#source-resource').inputValue(), destinationId: await page.locator('#destination-resource').inputValue(), date: flow.dateMode === 'none' ? '2026-12-06' : await page.locator('#brew-date').inputValue() });
           assert.equal(req.headers()['content-type'], 'application/json');
-          const existing = { id: 'existing', title: `${label} verified match`, url: destination.url };
+          const existing = { id: 'existing', title: `${label} verified match`, url: existingUrl };
           plan = { id: randomUUID(), potionId: flow.id, expiresAt: now + 300_000, selection: body, source, destination, items: [
-            { id: 'new', title: scriptText, body: `${scriptText}\nPotionDex ${flow.id}: new`, sourceUrl: source.url, marker: `PotionDex ${flow.id}: new`, action: 'create', ...(flow.destination === 'gmail' ? { recipient } : {}) },
-            { id: 'old', title: `${label} old item`, body: 'Already imported', sourceUrl: source.url, marker: `PotionDex ${flow.id}: old`, action: 'skip', existing },
+            { id: 'new', title: scriptText, body: `PotionDex ${flow.id}: new\n\n${scriptText}`, sourceUrl: source.url, marker: `PotionDex ${flow.id}: new`, action: 'create', ...(flow.destination === 'gmail' ? { recipient } : {}) },
+            { id: 'old', title: `${label} old item`, body: `PotionDex ${flow.id}: old\n\nAlready imported`, sourceUrl: source.url, marker: `PotionDex ${flow.id}: old`, action: 'skip', existing },
           ] };
           if (mode === 'unsafe') {
             plan.items[0].sourceUrl = 'javascript:window.privateLeak=true';
@@ -125,6 +132,7 @@ async function fixture(flow, label, mode = 'normal') {
             plan.items.push(...['https://user:pass@github.com/private', 'https://github.com:444/private', 'http://github.com/private', '/relative', 'https://evil.test/private'].map((sourceUrl, i) => ({ ...plan.items[0], id: `unsafe-${i}`, sourceUrl })));
           }
           if (mode === 'empty') plan.items = [];
+          if (mode === 'foreign-tenant') plan.items[1].existing.url = 'https://other-tenant.monday.com/boards/30/pulses/40';
           if (mode === 'all-skips') plan.items[0] = { ...plan.items[0], action: 'skip', existing };
           data = { plan };
           if (mode === 'preview-error') { status = 502; data = { error: 'Unable to verify this source. No writes were proposed.' }; }
@@ -132,7 +140,7 @@ async function fixture(flow, label, mode = 'normal') {
           assert.equal(req.method(), 'POST'); assert(plan);
           assert.deepEqual(body, { previewId: plan.id }); // No source, date, text, recipients, or destination accepted.
           assert.equal(req.headers()['content-type'], 'application/json');
-          const created = plan.items.filter((item) => item.action === 'create').map((item) => ({ id: item.id, title: item.title, url: destination.url }));
+          const created = plan.items.filter((item) => item.action === 'create').map((item) => ({ id: item.id, title: item.title, url: mode === 'foreign-tenant' ? 'https://other-tenant.monday.com/boards/30/pulses/41' : createdUrl }));
           const skipped = plan.items.filter((item) => item.action === 'skip').map((item) => item.existing);
           expiresAt = now + 1_200_000;
           data = { issueCount: plan.items.length, createdCount: created.length, skippedCount: skipped.length, created, skipped, destination, connectionsRetained: true, sessionExpiresAt: expiresAt };
@@ -147,8 +155,8 @@ async function fixture(flow, label, mode = 'normal') {
   await page.goto(`${base}/private/brew/${flow.id}`);
   await page.waitForFunction(() => !document.querySelector('#source-resource').disabled);
   assert.equal(await page.locator('#automation-desk').getAttribute('data-potion-id'), flow.id);
-  assert.equal(await page.locator('#brew-date').count(), flow.id === 'gmail-notion-inbox' ? 0 : 1);
-  if (flow.id !== 'gmail-notion-inbox') assert.equal(await page.locator('#brew-date').inputValue(), flow.id === 'calendar-notion-prep' ? '2026-12-07' : '2026-12-06');
+  assert.equal(await page.locator('#brew-date').count(), flow.dateMode === 'none' ? 0 : 1);
+  if (flow.dateMode !== 'none') assert.equal(await page.locator('#brew-date').inputValue(), flow.id === 'calendar-notion-prep' ? '2026-12-07' : '2026-12-06');
   await page.selectOption('#source-resource', source.id);
   await page.selectOption('#destination-resource', destination.id);
   assert(await page.locator('#approve-automation').isDisabled());
@@ -165,10 +173,16 @@ async function fixture(flow, label, mode = 'normal') {
     await page.locator('#automation-result').waitFor({ state: 'visible' });
     await page.waitForFunction(() => !document.querySelector('#preview-automation').disabled);
   };
-  return { ctx, page, calls, source, destination, scriptText, recipient, preview, approve, run, requestSeen, release, setMode: (value) => { mode = value; } };
+  return { ctx, page, calls, source, destination, existingUrl, createdUrl, scriptText, recipient, preview, approve, run, requestSeen, release, setMode: (value) => { mode = value; } };
 }
 
 try {
+  // Type-only imports must stay erased: inspect shipped JavaScript, not source intent.
+  for (const entry of await readdir('dist/client/_astro', { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+    const code = await readFile(`dist/client/_astro/${entry.name}`, 'utf8');
+    assert.doesNotMatch(code, /node:crypto|node:buffer|PotionCreateItem|ASANA_CLIENT_SECRET|MONDAY_CLIENT_SECRET|oauth_ms\/oauth\/token|app\.asana\.com\/api\/1\.0|app\.asana\.com\/-\/token_info/, `Server code leaked into client bundle: ${entry.name}`);
+  }
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Built server did not start')), 20_000);
     server.once('error', (error) => { clearTimeout(timeout); reject(error); });
@@ -201,6 +215,16 @@ try {
       assert.equal(await page.locator(`#connect-${provider}`).getAttribute('href'), `/api/private/oauth/start?provider=${provider}&potion=${flow.id}`);
     }
     for (const id of ['source-resource', 'destination-resource', 'refresh-resources', 'preview-automation', 'approve-automation', 'run-automation']) assert(await page.locator(`#${id}`).isDisabled());
+    for (const id of ['source-resource', 'destination-resource']) {
+      assert.equal(await page.locator(`#${id} option`).count(), 1);
+      assert.equal(await page.locator(`#${id}`).inputValue(), '');
+      assert.doesNotMatch(await page.locator(`#${id}`).textContent(), /mock|fixture|demo|Alice|Bob|STARRED|Inbox|Project|Board/i);
+    }
+    if (flow.icon) {
+      assert((await page.locator('h1').textContent()).includes(flow.icon));
+      assert.equal(await page.locator('#brew-date').count(), 0);
+      assert.match(await page.locator('#automation-desk').textContent(), /Gmail stays unchanged/);
+    }
     const status = await actual.request.get(`${base}/api/private/automation/${flow.id}/status`);
     assert.match(status.headers()['cache-control'], /no-store/);
     assert.deepEqual(await status.json(), { configured: { [flow.source]: false, [flow.destination]: false }, connected: { [flow.source]: false, [flow.destination]: false }, expiresAt: null, running: false });
@@ -223,7 +247,7 @@ try {
     assert.equal(response.status(), 404); assert.match(response.headers()['cache-control'], /no-store/);
   }
   await actual.close();
-  console.log('PASS actual built routes: five disconnected desks, unknown 404s, API guards, private headers, shelf/native links, mobile');
+  console.log(`PASS actual built routes: ${flows.length} disconnected desks, unknown 404s, API guards, private headers, shelf/native links, mobile; no bundled server adapters`);
 
   for (const flow of flows) {
     const a = await fixture(flow, 'Alice');
@@ -236,9 +260,11 @@ try {
     assert(!(await a.page.locator('#automation-desk').textContent()).includes('Bob private'));
     assert(!(await b.page.locator('#automation-desk').textContent()).includes('Alice private'));
     assert((await a.page.locator('#preview-items pre').first().textContent()).includes(a.scriptText));
+    assert.equal(await a.page.locator('#preview-items pre').first().textContent(), `PotionDex ${flow.id}: new\n\n${a.scriptText}`);
+    assert.equal(await a.page.locator('#approval-label').textContent(), `I approve up to 1 new ${flow.destination === 'gmail' ? 'drafts (never sent)' : 'items'}, with only the exact text${flow.destination === 'gmail' ? ' and recipients' : ''} shown here, inside “${a.destination.title}”.`);
     assert.equal(await a.page.locator('#preview-items script, #preview-items img').count(), 0);
     assert.equal(await a.page.evaluate(() => window.privateLeak), undefined);
-    assert.equal(await a.page.getByRole('link', { name: 'Open matched item: Alice verified match', exact: true }).getAttribute('href'), a.destination.url);
+    assert.equal(await a.page.getByRole('link', { name: 'Open matched item: Alice verified match', exact: true }).getAttribute('href'), a.existingUrl);
     await safeLinks(a.page.locator('#preview-items'));
     if (flow.destination === 'gmail') {
       assert(await a.page.getByText(`Draft recipient: ${a.recipient} — never sent`, { exact: true }).isVisible());
@@ -251,6 +277,7 @@ try {
     assert.match(await a.page.locator('#result-detail').textContent(), /Connections stay ready/);
     assert.equal(await a.page.locator('#result-links li').count(), 2);
     assert.equal(await a.page.locator('#result-destination a').getAttribute('href'), a.destination.url);
+    assert.equal(await a.page.locator('#result-links a').first().getAttribute('href'), a.createdUrl);
     await safeLinks(a.page.locator('#automation-result'));
     for (const provider of [flow.source, flow.destination]) assert.equal(await a.page.locator(`#status-${provider}`).textContent(), 'Ready to brew');
     assert.equal(await a.page.locator('#destination-resource').inputValue(), a.destination.id);
@@ -275,7 +302,7 @@ try {
     assert(await a.page.locator('#run-automation').isDisabled()); await storageEmpty(a.page);
 
     // Every user choice and every replacement preview invalidates checked consent.
-    for (const input of ['source-resource', 'destination-resource', ...(flow.id === 'gmail-notion-inbox' ? [] : ['brew-date'])]) {
+    for (const input of ['source-resource', 'destination-resource', ...(flow.dateMode === 'none' ? [] : ['brew-date'])]) {
       if (input === 'brew-date') await b.page.fill('#brew-date', '2026-12-08');
       else await b.page.selectOption(`#${input}`, `${input === 'source-resource' ? b.source.id : b.destination.id}-other`);
       if (input === 'brew-date') await b.page.locator('#brew-date').dispatchEvent('change');
@@ -332,6 +359,13 @@ try {
   await unsafe.preview();
   assert.equal(await unsafe.page.locator('#preview-items a').count(), 1); // Only the second item's valid source survives.
   await safeLinks(unsafe.page.locator('#preview-items')); await unsafe.ctx.close();
+  const foreign = await fixture(flows.find((flow) => flow.destination === 'monday'), 'Tenant-bound', 'foreign-tenant');
+  await foreign.preview();
+  assert.equal(await foreign.page.locator('#preview-items a[href*="other-tenant"]').count(), 0);
+  await foreign.approve(); await foreign.run();
+  assert.equal(await foreign.page.locator('#result-links a').count(), 0);
+  assert.equal(await foreign.page.locator('#result-destination a').getAttribute('href'), providerUrls.monday);
+  await foreign.ctx.close();
   assert.deepEqual(failures, []);
   console.log('PASS malicious evidence URL filtering; no external provider traffic or browser errors');
 } finally {
