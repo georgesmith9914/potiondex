@@ -4,14 +4,15 @@ import { createAutomationItem, findAutomationMatch, listAutomationResources, pre
 
 const parent = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
 const childId = 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb';
-const otherParent = 'cccccccc-cccc-4ccc-cccc-cccccccccccc';
-const team = 'dddddddd-dddd-4ddd-dddd-dddddddddddd';
-const issueId = 'eeeeeeee-eeee-4eee-eeee-eeeeeeeeeeee';
+const otherParent = 'cccccccc-cccc-4ccc-accc-cccccccccccc';
+// RFC 9562 variant bits: Zod 4 deliberately rejects the old d/e variants.
+const team = 'dddddddd-dddd-4ddd-addd-dddddddddddd';
+const issueId = 'eeeeeeee-eeee-4eee-aeee-eeeeeeeeeeee';
 const date = '2026-12-06';
 const ts = '1796518800.123456'; // 2026-12-06 01:00 UTC
 const tokens: Tokens = { slack: 'xoxp-user-token', github: 'github-user-token', calendar: 'calendar-user-token', gmail: 'gmail-user-token', hubspot: 'hubspot-user-token', notion: 'notion-user-token', linear: 'linear-user-token' };
 // Original six fixtures stay unchanged; task-providers covers the two task APIs.
-const selections: Record<Exclude<AutomationId, 'gmail-asana-tasks' | 'gmail-monday-items'>, AutomationSelection> = {
+const selections: Record<Exclude<AutomationId, 'gmail-asana-tasks' | 'gmail-monday-items' | 'slack-asana-intake' | 'slack-monday-intake'>, AutomationSelection> = {
   'slack-linear-intake': { sourceId: 'C123', destinationId: team, date },
   'github-slack-digest': { sourceId: '42', destinationId: 'C456', date },
   'calendar-notion-prep': { sourceId: 'primary@example.com', destinationId: parent, date },

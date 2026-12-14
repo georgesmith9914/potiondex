@@ -1,9 +1,10 @@
-import { defineCollection, z } from 'astro:content';
-import { glob } from 'astro/loaders';
+import { defineCollection } from 'astro:content';
+import { z } from 'astro/zod';
+import { file, glob } from 'astro/loaders';
 
 const pantry = defineCollection({
-  loader: glob({ pattern: 'pantry.json', base: './src/data' }),
-  schema: z.array(z.object({
+  loader: file('./src/data/pantry.json'),
+  schema: z.object({
     id: z.string(),
     name: z.string(),
     emoji: z.string(),
@@ -12,10 +13,10 @@ const pantry = defineCollection({
     url: z.string().optional(),
     command: z.string().optional(),
     args: z.array(z.string()).optional(),
-    env: z.record(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
     tools: z.array(z.object({ name: z.string(), description: z.string() })),
     permission_badge: z.string(),
-  })),
+  }),
 });
 
 const potions = defineCollection({

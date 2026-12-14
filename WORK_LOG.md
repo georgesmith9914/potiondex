@@ -1,5 +1,128 @@
 # PotionDex — work log and next-session handoff
 
+## Resumed work: 2026-12-14 — current status
+
+**Local feature slice validated; full roadmap and public launch are not complete.**
+Base revision is `d070e1f`. The implementation and security migration are on review
+branch `feat/discovery-slack-security`; consult Git history and remote refs for
+the saved revision. These checks are local, not a verified deployment; no provider credentials, production
+configuration or live customer records were changed. Existing README/docs edits
+found at resume were preserved and extended. Do not push `main` and auto-deploy
+an unverified major upgrade; review the branch before merging.
+
+### Completed and verified locally
+
+- [x] Outcome-led homepage, app/text search, combined goal/runtime/ritual filters,
+      clear/reset/empty states, and a visible distinction between hosted brewing
+      and native-client setup. Keep legacy Linear→Notion first and discoverable
+      on mobile and without JavaScript.
+- [x] Stable sorted live-data daily spotlight rotating at midnight UTC, with no
+      claim that background fetching or brewing occurs.
+- [x] Validated five-ID Potion Belt, immediate pin rendering, quick-launch links,
+      cross-tab changes, blocked/corrupted-storage handling, manual clipboard
+      fallback, visible keyboard focus and reduced-motion behavior.
+- [x] Successful starter-copy days use a separate explicit activity kind. Pins
+      never count as completed brews or copies; old mixed streak data is not
+      relabeled. Recipe-page shortcuts use the same validated representation.
+- [x] **Slack → Asana** (`slack-asana-intake`) and **Slack → monday**
+      (`slack-monday-intake`): selected channel/UTC day, at most ten human messages,
+      literal reviewed output, stable exact source markers, existing one-use
+      approval/runtime guards and destination checks. No AI task inference,
+      Slack posting, assignments or deadlines. Native cards/Skills/export guides,
+      OAuth routing and regression tests included.
+- [x] Public `/privacy`, `/terms`, `/support`, linked before account connections
+      and from public discovery. No invented contact company/email, confidential
+      reporting channel, legal certification or provider-review claim.
+- [x] README and `.env.example` reconciled with **ten generic hosted desks plus
+      legacy Linear→Notion**. Added `docs/PILOT_CHECKLIST.md` and
+      `docs/DATA_HANDLING.md` with explicit external-account acceptance gates.
+- [x] Publishing uses runtime-only `process.env` credentials and sanitized
+      uncertain-failure messages; mocked regression tests make no real GitHub PRs.
+- [x] Full TypeScript checking now passes. Fixed legacy closure narrowing and
+      test-state typing; declared TypeScript and an Astro-compatible Vite major
+      explicitly instead of masking incompatible Tailwind plugin types.
+- [x] Security migration: Astro **7.5.1**, Node adapter **11.2.0**, Zod **4.6.7**,
+      Vite **8.4.3**. Node minimum **22.23.4** in [package.json](package.json),
+      [.nvmrc](.nvmrc), and both [Dockerfile](Dockerfile) stages
+      (`node:22.23.4-alpine`). This supersedes the brief's Astro 5 target.
+- [x] Modern [src/content.config.ts](src/content.config.ts) replaces the removed
+      legacy configuration: `astro/zod`, a `file` loader per Pantry ingredient,
+      `glob` for Potions, and mapped public collection entries. Zod 4's stricter
+      UUID checks required valid synthetic Linear fixtures, not weaker checks.
+- [x] Recipe/remix no longer uses `define:vars`; JSON escapes `<` to literal
+      `\u003c`. Skill fields use DOM value assignments, not textarea HTML
+      interpolation; browser regressions retain malicious-looking literal
+      instructions and edits across Skill add/remove.
+- [x] Legacy sync preflights **all reviewed Skips before the first write** and
+      rechecks during execution. Mixed earlier-Create/later-stale-Skip test
+      verifies no writes on preflight failure; independent sessions can still race.
+- [x] Publish JSON has an actual streaming **128 KiB** byte cap, including
+      absent/deceptive Content-Length (413 overflow, 400 malformed). Its
+      five/IP/minute map evicts stale keys, caps at **1,024**, and returns 429
+      to new IPs when full. Runtime credentials and safe errors remain intact.
+
+Latest executed checks (2026-12-14), using isolated Node **22.23.4** / npm
+**11.6.2** via
+`npx --yes --package=node@22.23.4 --package=npm@11.6.2 --call "npm ..."`:
+system Node **22.19** is untouched and below the supported minimum.
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck` | Passed |
+| `npm ci` | Passed from the lockfile under supported Node |
+| `npm run audit:security` | Passed high/critical threshold; five moderate entries remain |
+| `npm test` | **732 tests passed across 13 files** |
+| `npm run build` | Passed; 16 recipe pages plus three information routes |
+| `npm run test:browser` | Passed: legacy desk, **ten-flow** generic desk suite, discovery/recipe-shortcut/information-page suite |
+| `git diff --check` | Passed |
+| Fresh installed dependency audit | **5 moderate; 0 critical, 0 high, 0 low** |
+
+Authorized provider/browser and publishing scenarios are mocked, **not live
+OAuth/write acceptance**. Browser suites start isolated loopback servers and do
+not alter a running production server. The dependency audit is not clean. No
+Docker build, Coolify/deployment or live-provider acceptance was performed.
+
+### Residual dependency gate — explicit release decision still required
+
+**Historical pre-migration audit:** 9 entries (1 critical, 4 high, 3 moderate,
+1 low), including Astro AVIF-image RCE, Node Host parsing and Zod collection-memory
+advisories. **Fresh installed post-migration audit:** 5 moderate, zero
+critical/high/low. All prior critical/high advisories are absent in that audit;
+this is not a penetration test, exploit assessment or production clearance.
+
+Residual graph: `@astrojs/node → astro → svgo@4.1.0 → css-select@6.0.0 →
+css-what@7.0.0`, plus SVGO's direct `css-what@7.0.0`. Three advisories affect
+`css-what <8.1.0`: GHSA-4x64-245j-54h4 (structural-delimiter CSS injection),
+GHSA-2xp8-p559-r942 (deep selector parse stack), GHSA-9j36-46c5-8qff (deep AST
+stringify stack). Latest SVGO 4.1.0 supports css-what ^7 / css-select ^6; no
+supported upstream combination clearing the remainder is confirmed. Do not force
+unsupported major overrides or downgrade to Astro 5.15.9 / adapter 10.0.1,
+reintroducing serious findings. See [dependency security](docs/DEPENDENCY_SECURITY.md)
+for advisory links and the limited SVG source inspection; it is not an
+unreachability claim. `audit:security` (`npm audit --audit-level=high`) passed
+after a clean lockfile install; that threshold permits moderate findings and
+does not establish a clean audit.
+
+### Still pending — do not report these finished
+
+1. Residual moderate-advisory exposure assessment and explicit release decision
+      above; review the branch before merging. Docker build and controlled Coolify
+      deployment, actual infrastructure logging/retention and ingress limits,
+      legal/provider review, external-account OAuth/write/duplicate verification
+      and native-client acceptance remain uncompleted gates.
+2. Google Sheets enquiry/follow-up tracking and Drive attachment filing.
+3. Project-fact client-update Gmail drafts for Asana/monday. Slack intake is now
+   implemented, but these outgoing update workflows are **not**.
+4. Demand-led Trello/ClickUp, Calendly, Outlook/Microsoft 365, Pipedrive, and
+   read-only QuickBooks/Xero review/draft workflows; factual digests, lead capture
+   and native meeting aftercare remain experiments, not shipped capabilities.
+5. Real pilot recruitment and usefulness/return-use validation. No evidence that
+   the provisional agency ICP or thousand-user throughput has been validated.
+
+The 2026-12-13 sections below are a historical checkpoint; this section supersedes
+their old workflow counts, pending UI/docs status, test totals, branch and
+priority order. Historical entries below are preserved, not current claims.
+
 ## Checkpoint: 2026-12-13
 
 **Purpose:** save the changes so far and resume in the next session. This is a

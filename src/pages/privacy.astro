@@ -1,0 +1,59 @@
+---
+import InformationLayout from '../layouts/InformationLayout.astro';
+export const prerender = true;
+---
+
+<InformationLayout title="Privacy, without the mystery" description="What stays on your device, what briefly visits our hosted brewing desk, and what your connected apps keep.">
+  <p class="callout"><strong>Two ways to brew, two different boundaries.</strong> Native Equip runs in your own AI client. Optional hosted desks use your authorized providers directly, with temporary server memory and no hosted LLM calls. “RAM-only” does not mean your data never leaves your device.</p>
+  <nav aria-label="On this page">
+    <a href="#hosted">Hosted desks</a> · <a href="#local">Your browser</a> · <a href="#analytics">Site analytics</a> · <a href="#choices">Your choices</a>
+  </nav>
+
+  <h2 id="hosted">The hosted desk: a temporary work surface</h2>
+  <p>When you choose a hosted desk and authorize its providers, PotionDex exchanges the authorization code for an access token. Tokens, granted scopes, provider expiry, selected resources and reviewed snapshots stay in isolated, process-local <strong>server RAM</strong>, not a credential database or disk store. Refresh tokens are not stored or used. The browser receives an opaque, HttpOnly, SameSite session cookie, not provider tokens; it is Secure on HTTPS. A short-lived OAuth state cookie helps check the sign-in response. PKCE verifiers, where used, stay in server RAM.</p>
+  <p>The session lasts <strong>20 minutes</strong> from creation/connection or a qualifying completed brew attempt while still live. Merely visiting does not renew it. Provider token expiry can end readiness sooner. Disconnect, session expiry or a server restart clears PotionDex access; expired state is checked on access and swept approximately every minute, not securely erased from physical memory at an exact instant. OAuth state lasts up to ten minutes. The hosted runtime needs one Node process or sticky routing to its owning process; it has no durable session recovery or failover.</p>
+  <p>Resource discovery and preview read the selected providers. Depending on the Potion, this can include issue titles/status, Slack messages, PR/release facts, calendar agendas, email headers/snippets, deal facts and associated contact emails. Private facts, selections, previews and result evidence appear temporarily in server RAM and the current page; provider tokens do not appear in the page. Private desks do not load the public site's analytics script or write private content into localStorage/sessionStorage. Leaving a page clears rendered preview/result evidence, but <strong>navigation or closing a tab is not disconnect</strong>.</p>
+
+  <h2>Peek first, then approve the exact pour</h2>
+  <p>A read-only preview creates no destination records. Review its exact content, destination, recipients where applicable, and Create/Skip evidence before approving. A server-owned snapshot is usable once, for at most <strong>five minutes</strong>, and may expire sooner with the session/provider. Changing selections, reconnecting or replacing a preview requires fresh review. Hosted desks use deterministic provider REST/GraphQL adapters: no LLM inference, conversation store, general MCP proxy or arbitrary Skill execution.</p>
+  <p>Approved content is sent to your chosen destination provider and becomes subject to <strong>that destination's permissions and retention</strong>. Copying private mail to a shared task board may expose it to more people. Permission grants can be broader than PotionDex's behavior: GitHub's repo grant permits writes; Gmail compose permits sending even though the hosted flow creates drafts only; task/board write grants allow more than creation. A selector or Skill does not narrow the underlying grant.</p>
+  <p><strong>Disconnect does not revoke provider grants, delete created records or undo writes.</strong> Revoke access separately in each provider's connected-app settings. A write already in flight may finish after disconnect or expiry. Batches can partially succeed and independent sessions can race; check the destination before approving a retry. There is no rollback or exactly-once guarantee.</p>
+  <p>These are user-triggered desks, not background subscriptions: no unattended scheduler, automatic write retries or OAuth token auto-refresh. An imported calendar reminder only reminds you to visit; it does not run a Potion.</p>
+
+  <h2 id="local">Your browser's little pocket</h2>
+  <p>The optional Potion Belt keeps up to five <strong>public Potion IDs</strong> in localStorage. After a successful starter-prompt copy, local UTC dates count prompt-copy days, not completed workflows or consecutive brewing streaks. Old mixed pin/copy activity is not relabeled as copy days. Recipe pages also save client setup checkmarks keyed by public Potion ID when you mark a client equipped. These entries are not provider tokens, private messages, recipients or previews. They stay in this browser profile until removed; they do not sync through a PotionDex account. Search and gallery filter choices stay in the current page, not browser storage or a search analytics event.</p>
+  <p>Remove individual pins on the shelf, clear this site's data in browser settings, or use the button below to remove only PotionDex's Belt, activity and setup-checkmark entries. It does <strong>not</strong> disconnect hosted sessions, revoke provider grants, clear your clipboard or remove downloaded files/calendar reminders. Disconnect from the desk separately.</p>
+  <button type="button" id="clear-local-data" aria-describedby="local-clear-result">Clear local Belt, activity & setup marks</button>
+  <p id="local-clear-result" role="status" aria-live="polite">Only this browser profile is affected.</p>
+  <noscript><p>To clear local entries without JavaScript, use your browser's site-data settings. This page's information and navigation still work.</p></noscript>
+
+  <h2>Native clients keep their own cupboards</h2>
+  <p>Downloaded configs, Skills and starter prompts run in your selected AI client. That client, its LLM service, MCP servers and providers may store credentials, prompts, tool results and conversations under their own settings and policies. PotionDex's hosted RAM-only policy does not cover them. Review retention, tool approvals and connector permissions there; deleting a PotionDex pin does not remove a native connection. Clipboard contents, downloaded packages and imported reminders remain under your device/app controls.</p>
+
+  <h2 id="analytics">Public pages, analytics and ordinary web requests</h2>
+  <p>The public homepage, recipe pages and remix page include <strong>Umami</strong> from analytics.potiondex.com. If loaded, it can collect public-page usage metadata such as page URLs, referrers and browser/device information. The analytics endpoint also receives ordinary request/network metadata. Do not put secrets in public URLs. This information layout does not load analytics, and private desk code does not send preview content to analytics. The deployed analytics configuration, retention and hosting logs have not been independently verified here; this is not a “no tracking anywhere” promise.</p>
+  <p>Hosting infrastructure and proxies necessarily handle basic request metadata such as IP addresses, time, URL, user agent and response status, and may keep access/error logs under operator configuration. Source-level RAM-only token handling is not a guarantee about infrastructure logs. Operators must keep cookies, authorization headers, callback codes/state and private payloads out of those logs. No hosting-log retention period is claimed.</p>
+  <p>Public weather samples send your entered place name to Open-Meteo's geocoding service and coordinates to its forecast service. They are demonstrations, not private account runs. Community publishing sends submitted Potion fields, including author/tip links and prompts, to GitHub as a proposed public contribution. <strong>Never submit personal records or secrets</strong>; GitHub history and provider retention are separate from a temporary hosted session. Publishing also keeps client-address-based rate-limit timestamps in process memory.</p>
+
+  <h2 id="choices">Want to tidy up or ask a question?</h2>
+  <ol>
+    <li>Use the hosted desk's disconnect control to clear its session access; do not rely on closing the tab.</li>
+    <li>Revoke the integration in each provider if you want to end its grant, and manage created records there.</li>
+    <li>Clear local entries above and manage native client credentials, history, downloads and reminders separately.</li>
+    <li>Read <a href="/support">help & support</a> for non-sensitive reporting. Do not post tokens, callback URLs or private records in public issues.</li>
+  </ol>
+  <p>This describes the reviewed source, not a legal certification or a promise that an operator's deployment is configured correctly. See <a href="/terms">pilot terms & limitations</a> before connecting work accounts.</p>
+</InformationLayout>
+
+<script>
+  document.querySelector<HTMLButtonElement>('#clear-local-data')?.addEventListener('click', () => {
+    const result = document.querySelector<HTMLElement>('#local-clear-result');
+    try {
+      const keys = Object.keys(localStorage).filter((key) => key === 'potiondex-belt' || key === 'potiondex-activity' || key.startsWith('potiondex-equipped-'));
+      for (const key of keys) localStorage.removeItem(key);
+      if (result) result.textContent = 'Local Belt, activity and setup marks cleared. Hosted sessions and provider grants are unchanged.';
+    } catch {
+      if (result) result.textContent = 'Browser storage is unavailable. Try your browser’s site-data settings; hosted sessions are unchanged.';
+    }
+  });
+</script>

@@ -7,3 +7,17 @@
 
 html { scroll-behavior: smooth; }
 button, a { -webkit-tap-highlight-color: transparent; }
+
+/* Preserve semantic hiding even on flex/grid cards. */
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid #874027; outline-offset: 4px; }
+button, select { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .65; }
+.ritual-filter[aria-pressed="true"] { background: #3f6047; color: #fffdf7; border-color: #3f6047; }
+.skip-to-content { position: absolute; left: 1rem; top: .5rem; transform: translateY(-200%); padding: .8rem 1rem; background: #fffdf7; z-index: 20; font-weight: 800; }
+.skip-to-content:focus { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .potion-card:hover { transform: none; }
+}

@@ -74,9 +74,10 @@ afterEach(() => {
 });
 
 describe('allowlisted private status and scoped resources', () => {
-  it('keeps the hosted catalog at eight flows with all Gmail imports date-free', () => {
-    expect(new Set(ids)).toEqual(new Set(['slack-linear-intake', 'github-slack-digest', 'calendar-notion-prep', 'gmail-notion-inbox', 'hubspot-gmail-followup', 'gmail-linear-tasks', 'gmail-asana-tasks', 'gmail-monday-items']));
+  it('keeps the hosted catalog at ten flows with all Gmail imports date-free and Slack intake UTC-dated', () => {
+    expect(new Set(ids)).toEqual(new Set(['slack-linear-intake', 'github-slack-digest', 'calendar-notion-prep', 'gmail-notion-inbox', 'hubspot-gmail-followup', 'gmail-linear-tasks', 'gmail-asana-tasks', 'gmail-monday-items', 'slack-asana-intake', 'slack-monday-intake']));
     for (const automation of automations.filter((automation) => automation.sourceProvider === 'gmail')) expect(automation.dateMode).toBe('none');
+    for (const automation of automations.filter((automation) => automation.sourceProvider === 'slack')) expect(automation.dateMode).toBeUndefined();
   });
   it.each(ids)('%s exposes only required-provider configured/connected flags and safe session state', async (id) => {
     const session = user('alice', id);
@@ -359,6 +360,59 @@ describe('one-use reviewed execution and accurate evidence', () => {
     const session = user(); const approval = approve(session);
     for (const untrusted of ['https://evil.test', 'null', '']) expect((await call(action, session, action === 'run' ? approval : selection, defaultId, '', untrusted)).status).toBe(403);
     expect(session.automationPlan?.id).toBe(approval.previewId); expect(verifyAutomationResources).not.toHaveBeenCalled(); expect(previewAutomation).not.toHaveBeenCalled();
+  });
+});
+
+describe.each(['slack-asana-intake', 'slack-monday-intake'] as const)('%s shared security lifecycle', (id) => {
+  it('shares the per-session lock and the global 20-operation budget', async () => {
+    const session = user('alice', id); const approval = approve(session, [item()], id);
+    session.running = true;
+    expect((await call('run', session, approval, id)).status).toBe(409);
+    expect((await call('preview', session, selection, id)).status).toBe(409);
+    session.running = false;
+    for (let n = 0; n < 20; n++) releases.push(claimBrew(user(`busy-${n}`, id))!);
+    expect((await call('preview', session, selection, id)).status).toBe(429);
+    expect((await call('resources', session, undefined, id, '?kind=source')).status).toBe(429);
+    // Even a rejected new preview deliberately invalidates the old approval.
+    expect((await call('run', session, approve(session, [item()], id), id)).status).toBe(429);
+    expect(createAutomationItem).not.toHaveBeenCalled();
+  });
+  it('rejects cross-session/potion, client-injected and expired approvals before provider work', async () => {
+    const alice = user('alice', id, true); const bob = user('bob', id);
+    const approval = approve(alice, [item()], id);
+    expect((await call('run', bob, approval, id)).status).toBe(409);
+    expect((await call('run', alice, approval, id === 'slack-asana-intake' ? 'slack-monday-intake' : 'slack-asana-intake')).status).toBe(409);
+    expect((await call('run', alice, { ...approval, content: 'injected' }, id)).status).toBe(400);
+    alice.automationPlan!.expiresAt = Date.now() - 1;
+    expect((await call('run', alice, approval, id)).status).toBe(409);
+    expect(verifyAutomationResources).not.toHaveBeenCalled(); expect(createAutomationItem).not.toHaveBeenCalled();
+  });
+  it.each(['slack', 'destination'] as const)('rejects missing scopes and expired %s grants before preview', async (kind) => {
+    const session = user('alice', id); const automation = automations.find((a) => a.id === id)!;
+    const provider = kind === 'slack' ? 'slack' : automation.destinationProvider;
+    const scopes = session.providerScopes![provider];
+    session.providerScopes![provider] = [];
+    expect((await call('preview', session, selection, id)).status).toBe(401);
+    session.providerScopes![provider] = scopes; session.providerExpiresAt = { [provider]: Date.now() - 1 };
+    expect((await call('preview', session, selection, id)).status).toBe(401);
+    expect(previewAutomation).not.toHaveBeenCalled();
+  });
+  it('does not write or revive private state after disconnect during a pending preview', async () => {
+    const session = user('alice', id);
+    vi.mocked(previewAutomation).mockImplementation(async () => { clearPrivateSession(request(session)); return [item()]; });
+    expect((await call('preview', session, selection, id)).status).toBe(409);
+    expect(session.automationPlan).toBeUndefined(); expect(getPrivateSession(request(session))).toBeUndefined(); expect(createAutomationItem).not.toHaveBeenCalled();
+  });
+  it('rejects untrusted origins, and retains truthful partial counts without retries', async () => {
+    const session = user('alice', id); const approval = approve(session, [item('first'), item('second')], id);
+    expect((await call('run', session, approval, id, '', 'https://evil.test')).status).toBe(403);
+    expect(session.automationPlan?.id).toBe(approval.previewId);
+    vi.mocked(createAutomationItem).mockResolvedValueOnce(result).mockRejectedValueOnce(new Error('SECRET'));
+    const response = await call('run', session, approval, id);
+    expect(response.status).toBe(502); const body = await response.json();
+    expect(body).toMatchObject({ createdCount: 1, skippedCount: 0, created: [result], partial: true, connectionsRetained: true });
+    expect(JSON.stringify(body)).not.toContain('SECRET'); expect(createAutomationItem).toHaveBeenCalledTimes(2);
+    expect((await call('run', session, approval, id)).status).toBe(409);
   });
 });
 

@@ -81,6 +81,22 @@ export const automations: Automation[] = [
     defaultDate: 'today', dateMode: 'none',
     permissions: ['Reads mail only; Gmail stays unchanged', 'Reads account and board structure; creates reviewed items with one chosen long-text column. monday’s board-write grant permits broader changes'],
   },
+  {
+    id: 'slack-asana-intake', title: 'Chatter → Checklists · Asana',
+    tagline: 'Give selected channel chatter a factual, reviewed home in Asana.',
+    sourceProvider: 'slack', destinationProvider: 'asana',
+    sourceLabel: 'Slack channel', destinationLabel: 'Asana workspace / team / project', writeLabel: 'Create reviewed tasks',
+    defaultDate: 'today',
+    permissions: ['Reads channels, messages, and member names you can access; never posts to Slack', 'Reads workspaces, projects and tasks; creates reviewed tasks. Asana’s task-write grant also permits changes to existing tasks'],
+  },
+  {
+    id: 'slack-monday-intake', title: 'Chatter → Checklists · monday',
+    tagline: 'Give selected channel chatter a factual, reviewed home on your board.',
+    sourceProvider: 'slack', destinationProvider: 'monday',
+    sourceLabel: 'Slack channel', destinationLabel: 'monday board / group / long-text column', writeLabel: 'Create reviewed items',
+    defaultDate: 'today',
+    permissions: ['Reads channels, messages, and member names you can access; never posts to Slack', 'Reads account and board structure; creates reviewed items with one chosen long-text column. monday’s board-write grant permits broader changes'],
+  },
 ];
 
 export function getAutomation(id: string): Automation | undefined {

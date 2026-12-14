@@ -1,0 +1,36 @@
+---
+import InformationLayout from '../layouts/InformationLayout.astro';
+export const prerender = true;
+---
+
+<InformationLayout title="A helping hand at the desk" description="A few calm checks for a stuck brew—and how to ask for help without spilling anything private.">
+  <h2>Start with the smallest safe check</h2>
+  <ol>
+    <li><strong>“Needs operator setup”?</strong> The host must register and configure its provider app. End users should not need to supply client secrets or register the hosted app. A visible card is not proof it is ready.</li>
+    <li><strong>Connection failed?</strong> Return to the same desk/browser and start a fresh connection. Do not refresh, replay or share a callback URL. Report only the safe diagnostic reference shown, such as notion/invalid_client/HTTP-401; never include code/state values.</li>
+    <li><strong>Missing resource?</strong> Check the signed-in account, provider permissions and explicitly shared pages/project/board. Reconnect for additional scopes if switching workflows. Do not paste arbitrary URLs or another user's destination.</li>
+    <li><strong>Preview cooled?</strong> Snapshots last at most five minutes. Take a new preview, read the exact content and destination, then explicitly approve again. Sessions last about 20 minutes while live and may end sooner with provider expiry or a restart.</li>
+    <li><strong>Stopped or partial brew?</strong> Inspect the destination first. A failed request may have written successfully. Check confirmed counts/links, then take a fresh preview before any retry. Do not repeatedly press Brew; there is no rollback or exactly-once promise.</li>
+    <li><strong>Finished for now?</strong> Disconnect at the desk. To revoke the integration grant, also remove it in each provider's connected-app settings. Writes already in flight can finish; disconnect does not delete records.</li>
+  </ol>
+  <p>Hosted desks have no unattended scheduler, automatic write retries or token refresh. A reminder opens the ritual; it does not perform it. Native client setup is separate: follow the downloaded workflow guide and check your client's actual tools, sign-in and retention settings.</p>
+
+  <h2 id="reporting">Non-sensitive bugs and ideas</h2>
+  <p>Use <a href="https://github.com/georgesmith9914/potiondex/issues">PotionDex GitHub issues</a> for non-sensitive bugs, accessibility problems, documentation fixes and ideas. <strong>Issues and attachments are public.</strong> Community support is best-effort; no response time is promised.</p>
+  <p>A useful, safe report includes:</p>
+  <ul>
+    <li>The public Potion ID/desk route, approximate time/time zone, browser/version and device type.</li>
+    <li>What you expected, what happened, and the safe diagnostic reference or HTTP status shown.</li>
+    <li>Minimal reproduction steps with invented, non-sensitive fixtures; a screenshot only if thoroughly redacted.</li>
+    <li>Whether it was hosted or native, and whether writes were confirmed, partial or uncertain—without real record links or contents.</li>
+  </ul>
+  <p class="callout"><strong>Keep the cupboard shut:</strong> never post access/refresh tokens, app secrets, cookies, authorization headers, callback URLs/codes/state, HAR/network exports, raw provider responses, private email/message bodies, recipients, customer names or private resource/result links. Cropping a screenshot is not enough if secrets remain visible elsewhere.</p>
+
+  <h2>If the problem involves a secret or suspected vulnerability</h2>
+  <p>No dedicated private security-reporting channel is verified for this repository in this guidance. <strong>Do not publish secrets, private evidence or exploit details in a public issue.</strong> Stop the affected workflow; disconnect, revoke the provider grant and rotate any exposed credentials through the appropriate provider/operator controls. Disconnect alone is not revocation.</p>
+  <p>For a self-hosted installation, use your operator's already-established private channel, if one exists. If none is available, a public request for a private reporting route must contain only a general request—no sensitive details. Share evidence only after a private route is confirmed. Do not assume a security email or private GitHub reporting feature exists.</p>
+
+  <h2>Running your own cozy corner?</h2>
+  <p>Read the <a href="https://github.com/georgesmith9914/potiondex#readme">setup README</a> and <a href="https://github.com/georgesmith9914/potiondex/blob/main/docs/PILOT_CHECKLIST.md">operator live acceptance checklist</a>. A deployed container is not a configured provider app; configured credentials are not an authenticated external-account test. Use two controlled accounts, non-sensitive fixtures and explicit approval before real writes.</p>
+  <p>For storage choices, see <a href="/privacy#local">local data controls</a> and the <a href="/privacy">privacy explanation</a>. For pilot boundaries and the MIT/service distinction, see <a href="/terms">terms & limitations</a>.</p>
+</InformationLayout>

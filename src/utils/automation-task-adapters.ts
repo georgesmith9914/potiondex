@@ -166,7 +166,11 @@ export async function createTask(provider: Provider, destinationId: string, item
   }
   const dest = mondayDestination(destinationId);
   const identity = await account(tokens, active);
-  if (identity.id !== dest.account || !item.title.endsWith(` [Gmail ${item.id}]`)) fail('The approved monday account or atomic marker changed.');
+  // Tie the suffix to the exact supported source marker, not a caller-chosen
+  // label. Gmail's original identity requirement remains unchanged.
+  const gmail = /^[a-f0-9]{1,64}$/i.test(item.id) && item.marker === `PotionDex gmail-monday-items: ${item.id}`;
+  const slack = /^[CG][A-Z0-9]{2,30}:\d{10}\.\d{6}$/.test(item.id) && item.marker === `PotionDex slack-monday-intake: ${item.id}`;
+  if (identity.id !== dest.account || (!gmail && !slack) || !item.title.endsWith(` [${gmail ? 'Gmail' : 'Slack'} ${item.id}]`)) fail('The approved monday account or atomic marker changed.');
   // Content AND marker are atomic with creation, never a follow-up create_update.
   // No default group, default columns, status, labels, dates, people or assignees.
   const created = z.object({ create_item: mondayItem }).parse(await gql(tokens, active, `mutation PotionCreateItem($board: ID!, $group: String!, $name: String!, $columns: JSON!) { create_item(board_id: $board, group_id: $group, item_name: $name, column_values: $columns, create_labels_if_missing: false) { ${mondayItemFields} } }`, {

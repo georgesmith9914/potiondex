@@ -11,7 +11,7 @@ export const POST: APIRoute = async ({ request }) => {
   const session = getPrivateSession(request);
   const linearToken = session?.providers.linear;
   const notionToken = session?.providers.notion;
-  if (!linearToken || !notionToken) {
+  if (!session || !linearToken || !notionToken) {
     return new Response(JSON.stringify({
       error: 'Both services must be connected first',
       missing: [!linearToken ? 'linear' : null, !notionToken ? 'notion' : null].filter(Boolean),
@@ -44,7 +44,7 @@ export const POST: APIRoute = async ({ request }) => {
   let skippedCount = 0;
   const created: Array<{ id: string; title: string; url: string; notionPageId: string }> = [];
   const skipped: Array<{ id: string; identifier: string; page: NotionPageReference }> = [];
-  function finish(error?: string) {
+  const finish = (error?: string) => {
     const connectionsRetained = renewPrivateSession(session);
     const response = privateJson({
       ...(error ? { error: `${error} ${connectionsRetained ? 'Your connections are still available. Take a fresh preview before trying again.' : 'Your session has ended. Reconnect before taking a fresh preview.'}`, partial: createdCount > 0 } : {}),
@@ -57,10 +57,18 @@ export const POST: APIRoute = async ({ request }) => {
       response.headers.append('Set-Cookie', `pd_private_session=${session.id}; Path=/api/private; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secureCookiePart(base)}`);
     }
     return response;
-  }
+  };
 
   try {
     await verifyNotionDestination(notionToken, parentPageId);
+    // Check all reviewed Skips before the first write, then again at execution.
+    for (const issue of plan.issues) {
+      if (issue.action !== 'skip') continue;
+      assertBrewSession(request, session);
+      if (!await alreadyImported(notionToken, parentPageId, issue, () => assertBrewSession(request, session))) {
+        throw new BrewReviewChangedError();
+      }
+    }
     for (const issue of plan.issues) {
       assertBrewSession(request, session);
       const title = `[${issue.identifier}] ${issue.title}`;

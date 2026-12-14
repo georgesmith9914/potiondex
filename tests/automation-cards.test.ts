@@ -13,8 +13,10 @@ import garden from '../src/data/potions/hubspot-gmail-followup.json';
 import starred from '../src/data/potions/gmail-linear-tasks.json';
 import asana from '../src/data/potions/gmail-asana-tasks.json';
 import monday from '../src/data/potions/gmail-monday-items.json';
+import slackAsana from '../src/data/potions/slack-asana-intake.json';
+import slackMonday from '../src/data/potions/slack-monday-intake.json';
 
-const potions = [chatter, ships, tomorrow, inbox, garden, starred, asana, monday];
+const potions = [chatter, ships, tomorrow, inbox, garden, starred, asana, monday, slackAsana, slackMonday];
 const context = (id: string, client: string) => ({ url: new URL(`https://potiondex.test/api/zip?id=${id}&client=${client}`) }) as Parameters<typeof equip>[0];
 async function packageFor(id: string, client: string) {
   const response = await equip(context(id, client));
@@ -237,6 +239,42 @@ describe('everyday-work Potion cards', () => {
         expect(runtime).toContain(provider === 'asana' ? 'workspace:team:project' : 'account:workspace:board:group:column');
         expect(runtime).not.toContain('/private/linear-notion');
       }
+    });
+  });
+
+  describe.each([slackAsana, slackMonday])('$id native Slack task procedure', (potion) => {
+    it('uses only verified source tools and explicit, fail-closed destination procedures', () => {
+      expect(potion.ingredients[0]).toEqual(chatter.ingredients[0]);
+      expect(potion.ingredients[1]).toEqual((potion === slackAsana ? asana : monday).ingredients[1]);
+      const skill = potion.skills[0].instructions;
+      for (const phrase of ['tools/list', 'UTC midnight, next midnight', 'latest ten nonempty human messages', '100 channel records',
+        'slack_read_user_profile', 'thread_broadcast', 'first 180 characters', 'verbatim', 'date-independent',
+        'ALL reviewed Skips', 'BEFORE', 'CRLF-to-LF', 'never replacement creation', 'no automatic retries or rollback',
+        'exactly-once delivery', 'STOP without writing']) expect(skill, phrase).toContain(phrase);
+      expect(skill).toContain(`PotionDex ${potion.id}: <channel-id>:<message-ts>`);
+      expect(skill).not.toMatch(/gmail|Gmail|\/api\/private|previewAutomation/);
+      expect(automations.find((item) => item.id === potion.id)?.dateMode).toBeUndefined();
+      if (potion === slackMonday) {
+        for (const phrase of ["' [Slack <channel-id>:<message-ts>]'.", '2,000-character LONG_TEXT limit', 'If over 2000, stop before any writes',
+          'SAME create_item call', 'all_monday_api CAN mutate', 'NEVER mutations', 'account:workspace:board:group:column']) expect(skill).toContain(phrase);
+      } else {
+        for (const phrase of ['workspace:team:project', 'including completed tasks', 'ONE new task per call', 'SAME creation operation', 'never create then patch']) expect(skill).toContain(phrase);
+      }
+    });
+    it.each(['vscode', 'claude', 'cursor', 'potiondex'])('exports correct Slack/destination setup with no Gmail prerequisites for %s', async (client) => {
+      const zip = await packageFor(potion.id, client);
+      const guide = await text(zip, 'README.md');
+      const provider = potion === slackAsana ? 'asana' : 'monday';
+      for (const phrase of ['Slack intake prerequisites', `Slack + ${potion === slackAsana ? 'Asana' : 'monday'} prerequisites`,
+        'tools/list', 'SLACK_CLIENT_ID/SLACK_CLIENT_SECRET', `${provider.toUpperCase()}_CLIENT_ID/${provider.toUpperCase()}_CLIENT_SECRET`,
+        '/api/private/oauth/callback?provider=slack', `/api/private/oauth/callback?provider=${provider}`,
+        'latest ten nonempty verified human messages', 'UTC day', 'first 180 characters', 'ALL reviewed Skips',
+        `PotionDex ${potion.id}: <channel-id>:<message-ts>`]) expect(guide).toContain(phrase);
+      expect(guide).not.toMatch(/Gmail \+|GOOGLE_CLIENT_ID|Only STARRED|no date filter/);
+      if (client === 'potiondex') expect(await text(zip, 'RUNTIME.txt')).toContain(`PotionDex ${potion.id}: <channel-id>:<message-ts>`);
+      const remote = await text(zip, 'REMOTE-MCP.md');
+      expect(remote).toContain('https://mcp.slack.com/mcp');
+      expect(remote).toContain(provider === 'asana' ? 'https://mcp.asana.com/v2/mcp' : 'https://mcp.monday.com/mcp');
     });
   });
 

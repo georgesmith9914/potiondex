@@ -15,6 +15,8 @@ const flows = [
   { id: 'gmail-linear-tasks', source: 'gmail', destination: 'linear', dateMode: 'none' },
   { id: 'gmail-asana-tasks', source: 'gmail', destination: 'asana', dateMode: 'none', icon: '🪷' },
   { id: 'gmail-monday-items', source: 'gmail', destination: 'monday', dateMode: 'none', icon: '📋' },
+  { id: 'slack-asana-intake', source: 'slack', destination: 'asana', icon: '🪷' },
+  { id: 'slack-monday-intake', source: 'slack', destination: 'monday', icon: '📋' },
 ];
 const providerUrls = {
   slack: 'https://app.slack.com/client/T123/C123', linear: 'https://linear.app/team/TEST',
@@ -222,8 +224,12 @@ try {
     }
     if (flow.icon) {
       assert((await page.locator('h1').textContent()).includes(flow.icon));
-      assert.equal(await page.locator('#brew-date').count(), 0);
-      assert.match(await page.locator('#automation-desk').textContent(), /Gmail stays unchanged/);
+      assert.equal(await page.locator('#brew-date').count(), flow.dateMode === 'none' ? 0 : 1);
+      assert.match(await page.locator('#automation-desk').textContent(), flow.source === 'slack' ? /Slack stays unchanged/ : /Gmail stays unchanged/);
+      if (flow.source === 'slack') {
+        assert.match(await page.locator('#automation-desk').textContent(), /first 180 characters/);
+        assert.doesNotMatch(await page.locator('#automation-desk').textContent(), /Up to ten due or overdue deals|Only Starred/);
+      }
     }
     const status = await actual.request.get(`${base}/api/private/automation/${flow.id}/status`);
     assert.match(status.headers()['cache-control'], /no-store/);

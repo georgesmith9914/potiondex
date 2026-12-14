@@ -7,7 +7,7 @@ const richText = z.array(z.object({ plain_text: z.string() }));
 const pageSchema = z.object({
   object: z.literal('page'), id: pageIdSchema,
   archived: z.boolean().optional(), in_trash: z.boolean().optional(),
-  properties: z.record(z.object({ type: z.string(), title: richText.optional() }).passthrough()),
+  properties: z.record(z.string(), z.object({ type: z.string(), title: richText.optional() }).passthrough()),
 });
 
 export class NotionRequestError extends Error {

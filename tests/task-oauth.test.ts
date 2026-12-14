@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET as start } from '../src/pages/api/private/oauth/start';
 import { GET as callback } from '../src/pages/api/private/oauth/callback';
 import { getPrivateOAuthScopes, oauthProviders, readOAuthGrant } from '../src/utils/private-oauth-errors';
-import { clearPrivateSession, consumeOAuthState, createOAuthState, getOAuthStateChallenge, getOAuthStateProvider, getOAuthStateVerifier, getOrCreatePrivateSession, getPrivateSession, purgeExpiredPrivateMemory } from '../src/utils/private-session';
+import { clearPrivateSession, consumeOAuthState, createOAuthState, getOAuthStateChallenge, getOAuthStateProvider, getOAuthStateRequestedScopes, getOAuthStateReturnTo, getOAuthStateVerifier, getOrCreatePrivateSession, getPrivateSession, purgeExpiredPrivateMemory } from '../src/utils/private-session';
 import type { PrivateSession } from '../src/utils/private-session';
 
 const origin = 'https://potiondex.test';
@@ -22,7 +22,7 @@ function pending(provider: Provider, session = user()) {
   const state = createOAuthState(provider, session.id, Date.now(), path(provider));
   return { session, state, verifier: getOAuthStateVerifier(state, provider, session.id)! };
 }
-function finish(provider: Provider, flow: ReturnType<typeof pending>, params: Record<string, string> = {}) {
+function finish(provider: Provider, flow: { session: PrivateSession; state: string; verifier: string }, params: Record<string, string> = {}) {
   const query = new URLSearchParams({ provider, code: 'one-use-code', state: flow.state, ...(provider === 'monday' ? { iss: 'https://auth.monday.com', status: 'success', region: 'use1' } : {}), ...params });
   return callback(context(request(flow.session, `/api/private/oauth/callback?${query}`, flow.state)));
 }
@@ -147,6 +147,50 @@ describe.each(providers)('%s session-only OAuth contract', (provider) => {
     const flow = pending(provider); network(provider);
     const params = new URLSearchParams({ code: 'code', state: flow.state, ...(provider === 'monday' ? { iss: 'https://auth.monday.com', status: 'success' } : {}) });
     expect((await callback(context(request(flow.session, `/api/private/oauth/callback?${params}`, flow.state)))).headers.get('location')).toContain('connected=1');
+  });
+});
+
+describe.each(providers)('Slack intake OAuth → %s', (provider) => {
+  const id = provider === 'asana' ? 'slack-asana-intake' : 'slack-monday-intake';
+  const returnTo = `/private/brew/${id}`;
+  it('seals unchanged destination scopes and S256 PKCE to the new route, ignoring callback escalation', async () => {
+    const session = user();
+    const response = await start(context(request(session, `/api/private/oauth/start?provider=${provider}&potion=${id}&scope=admin&returnTo=https://evil.test`)));
+    expect(response.status).toBe(302);
+    const location = new URL(response.headers.get('location')!); const state = location.searchParams.get('state')!;
+    expect(location.searchParams.get('scope')).toBe(scopes(provider).join(' '));
+    expect(getOAuthStateRequestedScopes(state, session.id)).toEqual(scopes(provider));
+    expect(getOAuthStateReturnTo(state, session.id)).toBe(returnTo);
+    expect(location.searchParams.get('code_challenge_method')).toBe('S256');
+    const net = network(provider);
+    const flow = { session, state, verifier: getOAuthStateVerifier(state, provider, session.id)! };
+    const callback = await finish(provider, flow, { potion: 'hubspot-gmail-followup', scope: 'admin', returnTo: 'https://evil.test' });
+    expect(callback.headers.get('location')).toBe(`${origin}${returnTo}?connected=1&provider=${provider}`);
+    expect(session.providerScopes?.[provider]).toEqual(scopes(provider));
+    expect(net.calls[0].body.get('code_verifier')).toBe(flow.verifier);
+    expect((await finish(provider, flow)).status).toBe(400);
+  });
+  it.each([undefined, []])('does not infer destination readiness from a missing/partial grant %j', async (scope) => {
+    const session = user(); const state = createOAuthState(provider, session.id, Date.now(), returnTo);
+    const flow = { session, state, verifier: getOAuthStateVerifier(state, provider, session.id)! };
+    network(provider, provider === 'monday' ? { scope } : {}, provider === 'asana' ? { scope: scope?.join(' ') } : {});
+    expect((await finish(provider, flow)).headers.get('location')).toContain('connected=0');
+    expect(flow.session.providers[provider]).toBeUndefined();
+  });
+  it('uses only sealed Slack user read scopes, rejects missing users:read, and never requests chat:write', async () => {
+    vi.stubEnv('SLACK_CLIENT_ID', 'operator-id'); vi.stubEnv('SLACK_CLIENT_SECRET', 'operator-secret');
+    const expected = ['channels:read', 'groups:read', 'channels:history', 'groups:history', 'users:read'];
+    const session = user();
+    const response = await start(context(request(session, `/api/private/oauth/start?provider=slack&potion=${id}&scope=chat:write`)));
+    const location = new URL(response.headers.get('location')!); const state = location.searchParams.get('state')!;
+    expect(location.searchParams.has('scope')).toBe(false); expect(location.searchParams.get('user_scope')).toBe(expected.join(','));
+    expect(getOAuthStateRequestedScopes(state, session.id)).toEqual(expected);
+    expect(getOAuthStateReturnTo(state, session.id)).toBe(returnTo);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, authed_user: { id: 'U123', token_type: 'user', access_token: 'xoxp-user', scope: expected.slice(0, -1).join(',') } }))));
+    const query = new URLSearchParams({ provider: 'slack', code: 'code', state, scope: expected.join(',') });
+    const result = await callback(context(request(session, `/api/private/oauth/callback?${query}`, state)));
+    expect(result.headers.get('location')).toBe(`${origin}${returnTo}?connected=0&provider=slack&error=oauth_access_denied`);
+    expect(session.providers.slack).toBeUndefined();
   });
 });
 

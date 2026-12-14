@@ -1,0 +1,29 @@
+---
+import InformationLayout from '../layouts/InformationLayout.astro';
+export const prerender = true;
+---
+
+<InformationLayout title="Terms & honest limitations" description="A small pilot, not autopilot. Please understand the boundaries before inviting a Potion into your workday.">
+  <p class="callout">This is informational guidance for an experimental pilot, <strong>not lawyer-approved terms, legal advice or a claim of legal/provider compliance</strong>. A deployment, a configured flag and a successful authenticated test are three different things.</p>
+  <h2>Choose a small, authorized first brew</h2>
+  <p>Use accounts and resources you own or are authorized to access, with permission to copy the proposed content to the selected destination. Follow your organization's rules and each provider's terms, quotas and consent requirements. Start with controlled, non-sensitive fixtures. Do not use the pilot as a sole system of record or for critical, regulated or emergency decisions.</p>
+  <p>Do not abuse the service, bypass access controls or limits, submit malicious workflows, or publish other people's private data. Community submissions are proposed public GitHub contributions, not private storage. Only submit material you have the right to share. Curated ingredients reduce arbitrary-server exposure; they do not certify every provider, prompt or output as safe.</p>
+
+  <h2>You review; the connected apps receive</h2>
+  <p>Hosted preview is read-only. Every write needs your explicit approval of the exact snapshot and destination; recipients must be checked for draft flows. Approval is one-use and lasts at most five minutes. Changed selections, reconnects and expired snapshots require a fresh preview and approval. Never approve a preview you have not read.</p>
+  <p>Hosted desks use fixed provider adapters, not an LLM or a general workflow interpreter. Native Equip runs separately in your own client and may use that client's LLM. Skills are procedural instructions, not security sandboxes. Native transport, sign-in and tool-schema compatibility require separate checks; an exported URL is not a guarantee of working authentication.</p>
+  <p>Provider grants may be broader than the limited writes the adapter performs. For example, GitHub repo permits repository writes, Gmail compose permits sends although the hosted flow creates drafts only, and task/board grants permit more than creation. Providers control their own availability, account/plan restrictions, retention and permissions. Data copied to a shared destination is visible under that destination's rules.</p>
+
+  <h2>Bounded batches, not guaranteed delivery</h2>
+  <p>These are user-triggered runs, with <strong>no background scheduler, automatic retries or OAuth token auto-refresh</strong>. Sessions are process-local RAM with a 20-minute live-session window; provider expiry can shorten access. Restart/disconnect/expiry loses access, not provider records. Disconnect does not revoke grants, and an in-flight write may finish afterward.</p>
+  <p>Partial or unconfirmed writes can occur. Independent sessions can race despite duplicate checks. There is <strong>no rollback, exactly-once delivery, backup, uptime or support-response guarantee</strong>. Verify actual destination records before retrying; retain your own authoritative records.</p>
+  <p>Current hosted source batches are bounded, commonly to ten items; duplicate verification has provider-specific bounds, commonly 100 records. Gmail label flows are not date-filtered; offered daily windows use UTC. Incomplete verification must stop, not imply “no duplicates.” Per process there are defensive ceilings of 10,000 live sessions, 20,000 pending OAuth states and 20 shared active resource/preview/run operations. These are not measured throughput or capacity promises. There is no supported general-purpose public automation API; current routes are pilot UI endpoints. Provider quotas and deployment ingress limits also apply.</p>
+
+  <h2>Open-source license is not a hosted-service promise</h2>
+  <p>The source code is offered under the <a href="https://github.com/georgesmith9914/potiondex/blob/main/LICENSE">MIT license</a>, including its copyright/permission notice conditions and “as is,” without-warranty and liability language. That license grants software rights; it does not promise a permanently available hosted service, validate provider permissions or replace third-party terms.</p>
+  <p>The pilot and its outputs are provided without a promise of accuracy, fitness for a particular purpose or uninterrupted availability. This guidance does not attempt to remove rights that applicable law does not allow to be excluded. There are no paid-service commitments here; donations do not purchase a service-level agreement or priority support.</p>
+
+  <h2>No professional advice, no magic certainty</h2>
+  <p>Potions and generated or templated outputs are not legal, medical, financial or other professional advice. Check facts and seek appropriately qualified advice where needed. A factual template or a successful mocked test does not establish suitability for a business decision.</p>
+  <p>Features, limits and setup requirements can change during the pilot. Review the current <a href="/privacy">privacy information</a> and <a href="/support">support guidance</a>, and recheck permissions before each new workflow. Required specialist and provider reviews remain the operator's release responsibility; this page is not evidence they have been completed.</p>
+</InformationLayout>

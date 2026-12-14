@@ -6,6 +6,8 @@ import node from '@astrojs/node';
 const deployedOrigin = new URL(process.env.OAUTH_REDIRECT_BASE || 'https://potiondex.com');
 
 export default defineConfig({
+  // Preserve spaces between inline elements across the Astro 7 compiler upgrade.
+  compressHTML: true,
   output: 'server',
   adapter: node({ mode: 'standalone' }),
   server: { port: 4321, host: true },

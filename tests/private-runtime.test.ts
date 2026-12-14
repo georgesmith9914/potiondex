@@ -256,6 +256,24 @@ describe('destination-scoped execution', () => {
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/pages'))).toBe(false);
   });
 
+  it('preflights a later reviewed Skip before writing an earlier Create', async () => {
+    const alice = user('alice');
+    alice.notionDestination = { id: pageA, title: 'Alice inbox' };
+    const approval = approve(alice, [issue('new-issue'), { ...issue('lost-match'), identifier: 'ABC-2', action: 'skip' }]);
+    const fetch = vi.fn(async (url: string) => {
+      if (url.endsWith(`/pages/${pageA}`)) return json(page(pageA, 'Alice inbox'));
+      if (url.endsWith('/search')) return json({ results: [], has_more: false });
+      throw new Error('No write or source fetch may precede Skip preflight');
+    });
+    vi.stubGlobal('fetch', fetch);
+    const response = await sync(context(request('sync', alice.id, approval)));
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ createdCount: 0, skippedCount: 0, partial: false, connectionsRetained: true });
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/pages') || url.includes('linear.app'))).toBe(false);
+    expect(alice.brewPlan).toBeUndefined();
+    expect(alice.running).toBe(false);
+  });
+
   it('reports partial completion without leaking provider error bodies', async () => {
     const alice = user('alice');
     alice.notionDestination = { id: pageA, title: 'Alice inbox' };

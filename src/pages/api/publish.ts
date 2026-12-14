@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import pantry from '../../data/pantry.json';
 import { Octokit } from 'octokit';
+import { BoundedJsonError, readBoundedJson } from '../../utils/bounded-json';
 
 const recipeSchema = z.object({
   id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
@@ -30,12 +31,16 @@ const recipeSchema = z.object({
 });
 
 const publishWindows = new Map<string, number[]>();
+const MAX_PUBLISH_IPS = 1024;
 
 export const POST: APIRoute = async ({ request, clientAddress }) => {
   const key = clientAddress ?? 'unknown';
   const now = Date.now();
+  for (const [address, timestamps] of publishWindows) {
+    if (now - timestamps[timestamps.length - 1] >= 60_000) publishWindows.delete(address);
+  }
   const recent = (publishWindows.get(key) ?? []).filter((timestamp) => now - timestamp < 60_000);
-  if (recent.length >= 5) {
+  if (recent.length >= 5 || (!publishWindows.has(key) && publishWindows.size >= MAX_PUBLISH_IPS)) {
     return new Response(JSON.stringify({ error: 'Too many submissions. Please try again shortly.' }), { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '60' } });
   }
   recent.push(now);
@@ -43,8 +48,11 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
 
   let body: unknown;
   try {
-    body = await request.json();
-  } catch {
+    body = await readBoundedJson(request);
+  } catch (error) {
+    if (error instanceof BoundedJsonError && error.status === 413) {
+      return new Response(JSON.stringify({ error: 'Request body too large' }), { status: 413, headers: { 'Content-Type': 'application/json' } });
+    }
     return new Response(JSON.stringify({ error: 'Invalid JSON body' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
   }
 
@@ -66,9 +74,10 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     }
   }
 
-  const token = import.meta.env.GITHUB_TOKEN;
-  const owner = import.meta.env.GITHUB_REPO_OWNER;
-  const repo = import.meta.env.GITHUB_REPO_NAME;
+  // Runtime-only operator credentials: never bake GitHub secrets into the build.
+  const token = process.env.GITHUB_TOKEN;
+  const owner = process.env.GITHUB_REPO_OWNER;
+  const repo = process.env.GITHUB_REPO_NAME;
   if (!token || !owner || !repo) {
     return new Response(JSON.stringify({ error: 'Publishing is not configured on this server' }), { status: 503, headers: { 'Content-Type': 'application/json' } });
   }
@@ -101,8 +110,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
     });
 
     return new Response(JSON.stringify({ url: pull.data.html_url, number: pull.data.number }), { status: 201, headers: { 'Content-Type': 'application/json' } });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'GitHub publishing failed';
-    return new Response(JSON.stringify({ error: message }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+  } catch {
+    return new Response(JSON.stringify({ error: 'GitHub could not confirm the submission. Check the repository before trying again; a branch or pull request may already exist.' }), { status: 502, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
   }
 };
